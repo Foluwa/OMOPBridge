@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import conversion, introspection
@@ -97,6 +98,56 @@ class Package:
                          "kind": "function" if n in functions else "data"} for n in self._exports],
             "provenance": "introspection",
         }
+
+    def function_metadata(self, name: str, *, documentation: bool = True) -> Dict[str, Any]:
+        """Structured, provenance-labelled metadata for one function (schema 1.0)."""
+        exact = self.resolve(name)
+        value = self._raw(exact)
+        if not _is_function(value, self._runtime):
+            raise ExportNotFoundError(f"{self.name}::{exact} is not a function")
+        return introspection.function_metadata(self, exact, value, documentation=documentation)
+
+    def package_info(self) -> Dict[str, Any]:
+        """DESCRIPTION-derived package facts and installation provenance (reflection)."""
+        from .environment import package_provenance, read_description
+        desc = read_description(self.path) or {}
+        keep = ("Title", "Description", "License", "Depends", "Imports", "LinkingTo", "Suggests",
+                "URL", "BugReports", "Maintainer", "Packaged", "Built", "NeedsCompilation",
+                "biocViews")
+        return {
+            "name": self.name, "version": self.version,
+            "path": self.path, "library": str(Path(self.path).parent),
+            "description": {k: desc[k] for k in keep if k in desc},
+            "provenance": package_provenance(self.path, desc),
+            "source": "reflection",
+        }
+
+    def export_metadata(self, path: Any = None, *, functions: bool = True,
+                        documentation: bool = True) -> Dict[str, Any]:
+        """Complete JSON-compatible package metadata for external applications.
+
+        Includes package facts and provenance, every export, and (``functions=True``)
+        :meth:`function_metadata` for every exported function. ``path`` also writes
+        the JSON (UTF-8) to that file.
+        """
+        import json
+        from . import __version__
+        fnames = self.list_functions()
+        doc: Dict[str, Any] = {
+            "schema_version": introspection.METADATA_SCHEMA_VERSION,
+            "generator": {"name": "omopbridge", "version": __version__},
+            "r_version": self._runtime.r_version,
+            "package": self.package_info(),
+            "exports": [{"name": n, "python_name": introspection.python_name(n),
+                         "kind": "function" if n in fnames else "data"} for n in self._exports],
+            "aliases": self.aliases(),
+            "functions": {n: self.function_metadata(n, documentation=documentation)
+                          for n in fnames} if functions else None,
+            "datasets": self.list_datasets(),
+        }
+        if path is not None:
+            Path(path).write_text(json.dumps(doc, indent=2, sort_keys=True), encoding="utf-8")
+        return doc
 
     def list_datasets(self) -> List[str]:
         """Datasets shipped with the package (``utils::data(package=)``)."""

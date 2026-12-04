@@ -28,6 +28,6 @@ drive CDMConnector, but also exposed integer64 and Date conversion faults.
 
 ## Consequences
 Thread-safe in the sense of serialised, not parallel. Multiple R versions or
-conflicting package versions need separate processes (phase 10 workers). R version
-selection before initialisation and `omopbridge doctor` are phase 3; phase 0–2 offers
-`diagnostics()`.
+conflicting package versions need separate processes (phase 10 workers). Phase 3
+added explicit R selection before initialisation and `omopbridge doctor`
+(see ADR 0006).

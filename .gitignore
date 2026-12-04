@@ -25,3 +25,16 @@ dist/
 .Rhistory
 .RData
 .Rproj.user/
+# Tooling caches
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# OMOPBridge environments and R package build artefacts
+.omopbridge/
+*.Rcheck/
+/*.tar.gz
+renv/library/
+renv/staging/
+DOC.md

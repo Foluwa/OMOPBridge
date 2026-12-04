@@ -1,6 +1,6 @@
 # OMOPBridge — Master implementation specification
 
-**Status:** Phases 0–2 implemented and tested (release 0.1 scope, see README and docs/decisions); later phases proposed. **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
+**Status:** Phases 0–4 implemented and tested (see README, docs/decisions and the phase 3 and 4 records in Section 20); later phases proposed. **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
 
 ## 1. Vision and engineering principles
 
@@ -326,6 +326,9 @@ omopbridge/
     conversion.py
     objects.py
     exceptions.py
+    environment.py      # phase 3 (+ phase 4 provenance, lock/restore)
+    compatibility.py    # phase 4 snapshots and reports
+    cli.py, __main__.py # phase 3–4
   tests/
   examples/
   notebooks/
@@ -457,6 +460,68 @@ Research contribution candidates: cross-language OMOP interoperability, exact ob
 | 12 | Stable release | Documentation, reproducibility, security and external validation |
 
 Release 0.1: universal installed-package loader and basic generic conversion/object support (phases 0–2). Release 0.2: package sources, versions and metadata/compatibility. Release 0.3: OMOP domain validation. Later releases progressively add artefacts, Shiny/OmopViewer, analytical expansion, reports and production readiness. Version numbers are proposed milestones, not dates. Do not delay the universal MVP for later features.
+
+### Phase 3 record (verified 2026-12-04)
+
+Gate met with these verified capabilities: explicit installation into isolated
+libraries from local directories and archives, custom CRAN-like repositories
+(including archived versions), CRAN (latest and exact archived versions), GitHub
+(tag, commit and default branch, pinned `RemoteSha`), GitLab, R-universe and
+Bioconductor; R-compatible version constraints checked before loading and verified
+after installing; `Environment` isolated libraries; R installation discovery and
+selection before initialisation with refusal to switch afterwards; separate-process
+handling of conflicting versions; `omopbridge doctor`. No silent upgrades, no writes
+to system libraries; user libraries verified unchanged by the test suite. Design in
+ADR 0006. Environment-specific limitation observed: this machine's Command Line Tools
+cannot link shared libraries, so compiled-source installs (and pak source builds)
+were not verified here; the doctor's `build_tools` probe reports this. Deferred to
+phase 4: renv lockfiles and environment restore.
+
+### Phase 4 record (verified 2026-12-04)
+
+The gate is met with these verified capabilities. Design: ADR 0007 (metadata,
+compatibility) and ADR 0008 (provenance, lockfiles).
+
+- **Metadata schema 1.0.**
+  - Function metadata has a source on every fact (`reflection`, `documentation`,
+    `inferred` with `basis`, `curated`, `unknown`).
+  - Rd argument documentation and unevaluated default expressions are included.
+  - Package metadata covers DESCRIPTION and installation provenance, with JSON export
+    (`Package.export_metadata`, CLI `metadata`).
+  - `validate_arguments` is pure Python, and `describe()`/`metadata()` are unchanged.
+- **Compatibility.**
+  - Snapshots are taken in-process or in fresh processes for other versions.
+  - `compare` reports function, export and parameter additions and removals, changed
+    defaults, newly required arguments, reordering and variadic changes, with
+    severities, as JSON and Markdown.
+  - The `report`/`warn`/`strict` policies default to informational.
+  - Renames are suggested only and never applied. No equivalence is claimed.
+- **Provenance.**
+  - Generic `source="git"`.
+  - Reuse of installed copies is checked against the requested repository, commit
+    or local content hash. This fixes the phase 3 limitation where identical
+    versions from different commits were treated as interchangeable.
+  - `import_package(ref=/repository=)` validates the same way.
+  - Credential URLs are refused.
+- **Reproducibility.**
+  - `lock`/`restore` use renv in subprocesses with a private cache. Exact Git commits
+    are restored when the branch head has moved, archived repository versions and
+    local archives are restored hash-checked, and versions and commits are verified
+    after restore.
+  - Unknown origins are flagged and refused by default.
+  - Protected libraries are refused, and tokens never reach lockfiles.
+- **Tests.**
+  - Suite: 81 passed, 2 skipped with network tests; 73 passed, 10 skipped offline
+    (9 network-gated, 1 toolchain).
+  - All 43 original regression tests pass. The only skips are the two toolchain
+    limitations.
+
+Not done, and deferred:
+
+- metadata caching and stub generation;
+- return-class and output-capability metadata;
+- type extraction from Rd prose (that would be inference);
+- automated upstream monitoring in CI.
 
 ### Immediate sprint — only phases 0–2
 

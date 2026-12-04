@@ -69,3 +69,139 @@ def fixture_lib(tmp_path_factory):
 def fx(fixture_lib):
     from omopbridge import import_package
     return import_package("bridgefixture", lib_loc=[str(fixture_lib)])
+
+
+# -- Phase 3: versioned fixture packages and a local CRAN-like repository ----------------
+def pytest_collection_modifyitems(config, items):
+    """Network integration tests run only when OMOPBRIDGE_NETWORK_TESTS=1."""
+    if os.environ.get("OMOPBRIDGE_NETWORK_TESTS") == "1":
+        return
+    skip = pytest.mark.skip(reason="network test: set OMOPBRIDGE_NETWORK_TESTS=1 to run")
+    for item in items:
+        if "network" in item.keywords:
+            item.add_marker(skip)
+
+
+def _write_package(root, name, version, *, imports=None, body=None):
+    pkg = root / f"{name}-{version}" / name
+    (pkg / "R").mkdir(parents=True)
+    desc = (f"Package: {name}\nVersion: {version}\nTitle: Fixture\nDescription: Test fixture.\n"
+            "License: MIT\nAuthor: Test\nMaintainer: Test <test@example.com>\n")
+    if imports:
+        desc += f"Imports: {imports}\n"
+    (pkg / "DESCRIPTION").write_text(desc)
+    fn = f"{name}_version"
+    (pkg / "NAMESPACE").write_text(f"export({fn})\n")
+    (pkg / "R" / "code.R").write_text(body or f'{fn} <- function() "{version}"\n')
+    return pkg
+
+
+def _build(pkg):
+    subprocess.run(["R", "CMD", "build", "--no-manual", "--no-build-vignettes", pkg.name],
+                   cwd=str(pkg.parent), check=True, capture_output=True)
+    return next(pkg.parent.glob(f"{pkg.name}_*.tar.gz"))
+
+
+@pytest.fixture(scope="session")
+def r_sources(tmp_path_factory):
+    """Fixture package sources/archives and a file:// repository with an archived version."""
+    root = tmp_path_factory.mktemp("rsources")
+    src = {
+        "vfix_0.1.0": _write_package(root, "vfix", "0.1.0"),
+        "vfix_0.2.0": _write_package(root, "vfix", "0.2.0"),
+        "vdep_1.0.0": _write_package(root, "vdep", "1.0.0", imports="vfix (>= 0.2.0)",
+                                     body='vdep_version <- function() paste("1.0.0 using",'
+                                          ' vfix::vfix_version())\n'),
+        "broken_0.1.0": _write_package(root, "broken", "0.1.0", body="broken_version <- function( {\n"),
+    }
+    tars = {k: _build(v) for k, v in src.items() if not k.startswith("broken")}
+    contrib = root / "repo" / "src" / "contrib"
+    (contrib / "Archive" / "vfix").mkdir(parents=True)
+    (contrib / "Meta").mkdir()
+    shutil.copy(tars["vfix_0.2.0"], contrib)
+    shutil.copy(tars["vdep_1.0.0"], contrib)
+    shutil.copy(tars["vfix_0.1.0"], contrib / "Archive" / "vfix")
+    run_r(f'setwd("{contrib}"); tools::write_PACKAGES(".", type = "source"); '
+          'i <- file.info("Archive/vfix/vfix_0.1.0.tar.gz"); '
+          'rownames(i) <- "vfix/vfix_0.1.0.tar.gz"; saveRDS(list(vfix = i), "Meta/archive.rds")')
+    return {"src": src, "tar": tars, "repo": "file://" + str(root / "repo")}
+
+
+# -- Phase 4: interface-changing versions and a local Git repository -----------------------
+CFIX_V1 = '''
+summarise_counts <- function(x, min_count = 5L, method = "exact") length(x[x >= min_count])
+old_only <- function() "removed in 2.0.0"
+reorder_me <- function(a, b = 1) a + b
+dots_fn <- function(x, ...) x
+renamed <- function(data, cdm_name = NULL) if (is.null(cdm_name)) "none" else cdm_name
+lazy_default <- function(n = 10L, label = paste0("x", n)) label
+cfix_data <- 1:3
+'''
+CFIX_V2 = '''
+summarise_counts <- function(x, min_count = 10L, method = "exact", strata) length(x[x >= min_count])
+new_fn <- function(y, scale = 2) y * scale
+reorder_me <- function(b = 1, a) a + b
+dots_fn <- function(x) x
+renamed <- function(data, database = NULL) if (is.null(database)) "none" else database
+lazy_default <- function(n = 10L, label = paste0("x", n)) label
+cfix_data <- 1:3
+'''
+CFIX_RD = r'''\name{summarise_counts}
+\alias{summarise_counts}
+\title{Summarise counts}
+\description{Counts values at or above a threshold.}
+\usage{summarise_counts(x, min_count = 5L, method = "exact")}
+\arguments{
+\item{x}{A numeric vector.}
+\item{min_count, method}{Suppression threshold and counting method.}
+}
+\value{An integer count.}
+'''
+
+
+def _write_cfix(root, version, code, exports):
+    pkg = root / f"cfix-{version}" / "cfix"
+    (pkg / "R").mkdir(parents=True)
+    (pkg / "man").mkdir()
+    (pkg / "DESCRIPTION").write_text(
+        f"Package: cfix\nVersion: {version}\nTitle: Fixture\nDescription: Compatibility fixture.\n"
+        "License: MIT\nAuthor: Test\nMaintainer: Test <test@example.com>\n")
+    (pkg / "NAMESPACE").write_text("export(" + ", ".join(exports) + ")\n")
+    (pkg / "R" / "code.R").write_text(code)
+    (pkg / "man" / "summarise_counts.Rd").write_text(CFIX_RD)
+    return pkg
+
+
+@pytest.fixture(scope="session")
+def cfix_sources(tmp_path_factory):
+    """cfix 1.0.0 and 2.0.0: changed signatures, defaults, exports and argument names."""
+    root = tmp_path_factory.mktemp("cfix")
+    common = ["summarise_counts", "reorder_me", "dots_fn", "renamed", "lazy_default", "cfix_data"]
+    return {"1.0.0": _write_cfix(root, "1.0.0", CFIX_V1, common + ["old_only"]),
+            "2.0.0": _write_cfix(root, "2.0.0", CFIX_V2, common + ["new_fn"])}
+
+
+def _git(cwd, *args):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True,
+                          text=True, env=env).stdout.strip()
+
+
+@pytest.fixture(scope="session")
+def git_fixture(tmp_path_factory):
+    """A local Git repository with two commits of gfix 1.0.0 that behave differently."""
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    repo = tmp_path_factory.mktemp("gitrepo") / "gfix"
+    pkg = _write_package(repo.parent, "gfix", "1.0.0", body='gfix_version <- function() "A"\n')
+    shutil.move(str(pkg), str(repo))
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "A")
+    sha_a = _git(repo, "rev-parse", "HEAD")
+    (repo / "R" / "code.R").write_text('gfix_version <- function() "B"\n')  # same Version: 1.0.0
+    _git(repo, "commit", "-q", "-am", "B")
+    sha_b = _git(repo, "rev-parse", "HEAD")
+    return {"url": "file://" + str(repo), "path": repo, "a": sha_a, "b": sha_b}

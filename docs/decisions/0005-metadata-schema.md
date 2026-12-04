@@ -1,6 +1,6 @@
 # ADR 0005 — Initial metadata schema (0.1)
 
-Status: accepted (phase 1); full contract in phase 4 · Date: 2026-12-04
+Status: accepted (phase 1); still the contract of `describe()`/`metadata()`. Extended, not replaced, by schema 1.0 in ADR 0007 (phase 4) · Date: 2026-12-04
 
 `Package.describe(name)` returns JSON-compatible metadata discovered by reflection
 only (`getNamespaceExports`, `getExportedValue`, `formals`/`args`,

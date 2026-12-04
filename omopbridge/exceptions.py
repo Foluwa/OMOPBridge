@@ -21,12 +21,28 @@ class RuntimeStateError(OMOPBridgeError, RuntimeError):
     """The embedded R runtime cannot be used in the current process state."""
 
 
+class RuntimeSelectionError(RuntimeUnavailableError):
+    """The requested R installation or R version is unavailable or unusable."""
+
+
 class PackageNotFoundError(OMOPBridgeError, ImportError):
     """The requested R package is not installed in the searched libraries."""
 
 
 class PackageLoadError(OMOPBridgeError, ImportError):
     """The R package is installed but its namespace failed to load."""
+
+
+class PackageVersionError(PackageLoadError):
+    """No installed copy of the R package satisfies the requested version."""
+
+
+class VersionConflictError(PackageVersionError):
+    """A different version is already loaded in this process; use a separate process."""
+
+
+class PackageInstallError(OMOPBridgeError, RuntimeError):
+    """Installing an R package failed or was refused (the log tail is included)."""
 
 
 class ExportNotFoundError(OMOPBridgeError, AttributeError, KeyError):
@@ -70,3 +86,11 @@ class RExecutionError(OMOPBridgeError, RuntimeError):
 
 class RWarning(UserWarning):
     """Warning category for R warnings raised during a call."""
+
+
+class CompatibilityError(OMOPBridgeError):
+    """A compatibility check failed under a strict policy, or snapshots cannot be compared."""
+
+
+class CompatibilityWarning(UserWarning):
+    """Interface changes were detected between a baseline and the installed package."""

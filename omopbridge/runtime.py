@@ -9,8 +9,10 @@ import warnings
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
-from .exceptions import (InvalidHandleError, PackageLoadError, PackageNotFoundError,
-                         RExecutionError, RuntimeStateError, RuntimeUnavailableError, RWarning)
+from .exceptions import (InvalidHandleError, PackageInstallError, PackageLoadError,
+                         PackageNotFoundError, PackageVersionError, RExecutionError,
+                         RuntimeSelectionError, RuntimeStateError, RuntimeUnavailableError,
+                         VersionConflictError, RWarning)
 
 # Embedded R is single-threaded: every interaction goes through this lock.
 _LOCK = threading.RLock()
@@ -117,7 +119,39 @@ local({
         paste(deparse(v), collapse = "\n"), "", USE.NAMES = FALSE),
       literal = vapply(f, function(v) !is_empty_symbol(v) &&
         (is.null(v) || (is.atomic(v) && length(v) == 1L)), logical(1), USE.NAMES = FALSE),
+      literal_class = vapply(f, function(v) if (!is_empty_symbol(v) && is.atomic(v) &&
+        length(v) == 1L && !is.na(v)) class(v)[1L] else "", "", USE.NAMES = FALSE),
       type = typeof(fn), s3_generic = s3, s4_generic = s4)
+  }
+
+  # Structured Rd documentation: title, description, value and per-argument text.
+  h$rd_info <- function(pkg, topic) {
+    tryCatch({
+      hp <- do.call(utils::help, list(topic, package = pkg, help_type = "text"))
+      if (!length(hp)) return(NULL)
+      rd <- utils:::.getHelpFile(hp)
+      tag <- function(x) { t <- attr(x, "Rd_tag"); if (is.null(t)) "" else t }
+      flat <- function(x) {
+        out <- if (is.list(x)) paste(vapply(x, flat, ""), collapse = "") else
+          paste(as.character(x), collapse = "")
+        if (tag(x) %in% c("\\dots", "\\ldots")) "..." else out
+      }
+      clean <- function(x) trimws(gsub("[[:space:]]+", " ", flat(x)))
+      section <- function(name) {
+        hit <- Filter(function(x) identical(tag(x), name), rd)
+        if (length(hit)) clean(hit[[1L]]) else ""
+      }
+      arg_names <- character(); arg_text <- character()
+      for (sec in Filter(function(x) identical(tag(x), "\\arguments"), rd))
+        for (item in Filter(function(x) identical(tag(x), "\\item"), sec)) {
+          if (length(item) < 2L) next
+          nm <- trimws(strsplit(clean(item[[1L]]), ",", fixed = TRUE)[[1L]])
+          arg_names <- c(arg_names, nm); arg_text <- c(arg_text, rep(clean(item[[2L]]), length(nm)))
+        }
+      list(topic = section("\\name"), title = section("\\title"),
+           description = section("\\description"), value = section("\\value"),
+           arg_names = arg_names, arg_text = arg_text)
+    }, error = function(e) NULL, warning = function(w) NULL)
   }
 
   h$s3_method_args <- function(generic, pkg) {
@@ -216,6 +250,25 @@ local({
   }
   h$eval_text <- function(text) eval(parse(text = text, keep.source = FALSE), globalenv())
   h$formula <- function(text) stats::as.formula(text, env = globalenv())
+  h$package_status <- function(name, lib_loc) {
+    libs <- if (is.null(lib_loc)) .libPaths() else lib_loc
+    found <- character(); versions <- character()
+    for (l in libs) {
+      d <- file.path(l, name, "DESCRIPTION")
+      if (file.exists(d)) {
+        found <- c(found, normalizePath(l))
+        versions <- c(versions, tryCatch(read.dcf(d, "Version")[1L, 1L], error = function(e) NA))
+      }
+    }
+    loaded <- name %in% loadedNamespaces()
+    list(loaded = loaded,
+         loaded_version = if (loaded) unname(getNamespaceVersion(name)) else NULL,
+         loaded_path = if (loaded && name != "base") getNamespaceInfo(name, "path") else NULL,
+         libs = found, versions = versions)
+  }
+
+  h$set_lib_paths <- function(paths) { .libPaths(paths); .libPaths() }
+
   h$session <- function() list(
     version = R.version.string, home = R.home(), lib_paths = .libPaths(),
     platform = R.version$platform, bit64 = requireNamespace("bit64", quietly = TRUE))
@@ -231,7 +284,18 @@ class Runtime:
     Calls are serialised with a process-wide lock. Do not fork after initialisation.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, r_home: Optional[str] = None) -> None:
+        if r_home:
+            # rpy2 locates R through R_HOME when it initialises; must precede the import.
+            try:
+                from rpy2.rinterface_lib import embedded
+                already = embedded.isinitialized()
+            except Exception:
+                already = False
+            if already:
+                raise RuntimeStateError("rpy2 already initialised an embedded R in this process; "
+                                        "R cannot be selected any more. Use a new process.")
+            os.environ["R_HOME"] = r_home
         try:
             import rpy2.rinterface as ri
             import rpy2.robjects as ro
@@ -251,6 +315,38 @@ class Runtime:
         with self.session():
             self._h = ro.r(_HELPERS)
         self._helpers: Dict[str, Any] = {}
+        session = plain(self.run("session"), self)
+        self.r_home: str = os.path.realpath(session["home"])
+        self.r_version: str = session["version"].split()[2]
+        self.environment: Any = None
+        if r_home and self.r_home != os.path.realpath(r_home):
+            raise RuntimeStateError(f"requested R at {r_home} but rpy2 loaded R at {self.r_home}")
+
+    def use_environment(self, environment: Any) -> None:
+        """Put an Environment's library first on R's library path (isolated: only it
+        and R's system library). Packages already loaded stay loaded."""
+        inst = environment.r
+        if os.path.realpath(inst.home) != self.r_home:
+            raise RuntimeStateError(
+                f"Environment {environment.name!r} uses R at {inst.home}, but this process "
+                f"already runs R at {self.r_home}. Embedded R cannot be switched; use a "
+                "separate Python process for this environment.")
+        lib = str(environment.library)
+        current = _as_list(plain(self.run("set_lib_paths", self.ro.StrVector([lib])), self)) \
+            if environment.isolated else None
+        if not environment.isolated:
+            paths = [lib] + [p for p in _as_list(plain(self.run("session"), self)["lib_paths"])
+                             if p != lib]
+            current = _as_list(plain(self.run("set_lib_paths", self.ro.StrVector(paths)), self))
+        self.environment = environment
+        self.lib_paths = current
+
+    def package_status(self, name: str, lib_loc: Optional[Sequence[str]]) -> Dict[str, Any]:
+        """Where a package is installed (in search order) and whether/which version is loaded."""
+        lib = self.ri.NULL if lib_loc is None else self.ro.StrVector(list(lib_loc))
+        st = plain(self.run("package_status", self.ro.StrVector([name]), lib), self)
+        st["libs"], st["versions"] = _as_list(st["libs"]), _as_list(st["versions"])
+        return st
 
     # -- execution primitives -------------------------------------------------
     @contextmanager
@@ -324,15 +420,79 @@ class Runtime:
         return obj._value
 
     # -- packages ---------------------------------------------------------------
-    def import_package(self, name: str, *, lib_loc: Optional[Sequence[str]] = None):
-        """Load an installed R package namespace and return its :class:`Package` proxy."""
+    def import_package(self, name: str, *, lib_loc: Optional[Sequence[str]] = None,
+                       version: Any = None, install: Any = False, **source_options: Any):
+        """Load an installed R package namespace and return its :class:`Package` proxy.
+
+        ``version``: exact version or constraint the loaded package must satisfy.
+        ``install``: False/"never" (default), True/"if_missing" (install when no
+        installed copy satisfies the request), or "update" (reinstall explicitly).
+        Installation needs a target library (active Environment, ``lib=`` or
+        ``lib_loc[0]``) and accepts the source options of :func:`install_package`.
+        """
+        from .environment import VersionSpec, install_package
         from .package import Package
         if not isinstance(name, str) or not _PACKAGE_NAME.match(name):
             raise PackageNotFoundError(f"{name!r} is not a valid R package name", name=str(name))
-        lib = None
+        policy = {False: "never", None: "never", True: "if_missing"}.get(install, install) \
+            if not isinstance(install, str) else install
+        if policy not in ("never", "if_missing", "update"):
+            raise ValueError("install must be False/'never', True/'if_missing' or 'update'")
+        spec = version if version is None or isinstance(version, VersionSpec) else VersionSpec(version)
+        paths: Optional[List[str]] = None
         if lib_loc is not None:
-            paths = [lib_loc] if isinstance(lib_loc, (str, os.PathLike)) else list(lib_loc)
-            lib = self.ro.StrVector([os.fspath(p) for p in paths])
+            raw = [lib_loc] if isinstance(lib_loc, (str, os.PathLike)) else list(lib_loc)
+            paths = [os.fspath(p) for p in raw]
+        origin = {k: source_options.get(k) for k in ("source", "repository", "ref", "path")
+                  if source_options.get(k) is not None}
+        if policy == "never" and set(source_options) - set(origin):
+            raise TypeError(f"source options {sorted(set(source_options) - set(origin))} need "
+                            "install=True or 'update'")
+
+        status = self.package_status(name, paths)
+        if status["loaded"]:
+            if spec and not spec.satisfied_by(status["loaded_version"]):
+                raise VersionConflictError(
+                    f"{name} {status['loaded_version']} is already loaded in this process, but "
+                    f"version {spec} was requested. One R session holds one version of a package: "
+                    "run the other version in a separate Python process (e.g. its own Environment).",
+                    name=name)
+            if policy == "update":
+                raise VersionConflictError(f"{name} is already loaded in this process and cannot "
+                                           "be reinstalled here; use a separate process.", name=name)
+        else:
+            first = status["versions"][0] if status["versions"] else None
+            satisfied = first is not None and (spec is None or spec.satisfied_by(first))
+            if satisfied and origin and policy != "update":
+                self._check_origin(name, status["libs"][0], origin, policy)
+            if policy == "update" or not satisfied:
+                if policy == "never":
+                    if first is None:
+                        where = " in " + ", ".join(paths) if paths else ""
+                        raise PackageNotFoundError(
+                            f"R package {name!r} is not installed{where}. Install it explicitly "
+                            f"with install_package({name!r}, lib=...) or pass install=True with an "
+                            "Environment, or pass lib_loc=...", name=name)
+                    found = ", ".join(f"{v} in {l}" for l, v in zip(status["libs"], status["versions"]))
+                    raise PackageVersionError(
+                        f"R package {name!r} version {spec} is not installed (would load "
+                        f"{first}; found: {found}). Install it explicitly: install_package("
+                        f"{name!r}, version={spec.text!r}, lib=...) or import_package(..., "
+                        "install=True, environment=...).", name=name)
+                target = source_options.pop("lib", None) or (
+                    self.environment.library if self.environment is not None else None) or (
+                    paths[0] if paths else None)
+                if target is None:
+                    raise PackageInstallError(
+                        f"cannot install {name!r}: no target library. Activate an Environment, "
+                        "or pass lib=... / lib_loc=[...]")
+                install_package(name, version=spec, lib=target, update=policy == "update",
+                                environment=self.environment, **source_options)
+                target = os.path.realpath(os.fspath(target))
+                search = paths if paths is not None else _as_list(plain(self.run("session"), self)["lib_paths"])
+                if not search or os.path.realpath(search[0]) != target:
+                    paths = [target] + [p for p in search if os.path.realpath(p) != target]
+        lib = None if paths is None else self.ro.StrVector(paths)
         res = plain(self.run("load_namespace", self.ro.StrVector([name]), lib or self.ri.NULL))
         if not res["ok"]:
             if not res["installed"]:
@@ -341,7 +501,30 @@ class Runtime:
                     f"R package {name!r} is not installed{where}. Install it with R "
                     f"(install.packages({name!r})) or pass lib_loc=...", name=name)
             raise PackageLoadError(f"R package {name!r} failed to load: {res['message']}", name=name)
-        return Package(self, name, None if lib is None else list(lib))
+        pkg = Package(self, name, None if lib is None else list(lib))
+        if spec and not spec.satisfied_by(pkg.version):
+            raise VersionConflictError(f"loaded {name} {pkg.version}, which does not satisfy "
+                                       f"version {spec}", name=name)
+        return pkg
+
+    def _check_origin(self, name: str, lib: str, origin: Dict[str, Any], policy: str) -> None:
+        """Refuse an installed copy whose recorded origin differs from the requested one."""
+        from .environment import (_resolve_source, provenance_mismatch, read_description,
+                                  read_provenance)
+        desc = read_description(os.path.join(lib, name)) or {}
+        source = _resolve_source(origin.get("source"), origin.get("path"), None) \
+            if origin.get("source") or origin.get("path") else (
+                "github" if origin.get("repository", "").count("/") == 1 and
+                "://" not in origin.get("repository", "") else "git")
+        why = provenance_mismatch(desc, source=source, repository=origin.get("repository"),
+                                  ref=origin.get("ref"), path=origin.get("path"),
+                                  record=read_provenance(lib).get(name))
+        if why:
+            raise PackageVersionError(
+                f"R package {name!r} {desc.get('Version')} in {lib} does not match the requested "
+                f"{why}. Matching version numbers do not imply the same code. Install the "
+                "requested origin explicitly (install='update', or into another library/"
+                "Environment).", name=name)
 
     # -- diagnostics ------------------------------------------------------------
     def info(self) -> Dict[str, Any]:
@@ -362,6 +545,9 @@ class Runtime:
             "rpy2_cffi_mode": os.environ.get("RPY2_CFFI_MODE"),
             "r_version": session["version"],
             "r_home": session["home"],
+            "environment": None if self.environment is None else {
+                "name": self.environment.name, "library": str(self.environment.library),
+                "isolated": self.environment.isolated},
             "r_platform": session["platform"],
             "r_lib_paths": _as_list(session["lib_paths"]),
             "bit64_available": session["bit64"],
@@ -383,13 +569,13 @@ def _as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def plain(sexp: Any) -> Any:
+def plain(sexp: Any, rt: Optional["Runtime"] = None) -> Any:
     """Convert simple helper results (NULL, atomic vectors, named lists) to Python.
 
     Internal use only: length-one vectors become scalars, NA becomes None. User
     values go through :mod:`omopbridge.conversion`, which applies the full policy.
     """
-    rt = configure()
+    rt = rt or configure()
     with rt.session():
         return _plain(sexp, rt.ri)
 
@@ -413,13 +599,36 @@ def _plain(sexp: Any, ri: Any) -> Any:
     return sexp
 
 
-def configure() -> Runtime:
-    """Initialise (once) and return the process-wide embedded R runtime."""
+def configure(*, r_home: Optional[str] = None, r_version: Any = None,
+              environment: Any = None) -> Runtime:
+    """Initialise (once) and return the process-wide embedded R runtime.
+
+    ``r_home`` / ``r_version`` (or an ``environment``'s) select an existing R
+    installation; they are validated in a subprocess *before* rpy2 starts R.
+    Once R runs, a different selection raises RuntimeStateError: embedded R
+    cannot be switched, so use a separate Python process.
+    """
     global _RUNTIME
-    if _RUNTIME is None:
-        with _LOCK:
-            if _RUNTIME is None:
-                _RUNTIME = Runtime()
+    from .environment import VersionSpec, r_installation, select_r
+    if environment is not None:
+        r_home = r_home or environment.r_home
+        r_version = r_version or environment.r_version
+    spec = r_version if r_version is None or isinstance(r_version, VersionSpec) else VersionSpec(r_version)
+    with _LOCK:
+        if _RUNTIME is None:
+            selected = select_r(r_home, spec)
+            _RUNTIME = Runtime(r_home=selected.home if selected else None)
+        else:
+            if r_home and os.path.realpath(r_installation(r_home).home) != _RUNTIME.r_home:
+                raise RuntimeStateError(
+                    f"R is already running from {_RUNTIME.r_home}; it cannot be switched to "
+                    f"{r_home} inside this process. Start a new Python process.")
+            if spec and not spec.satisfied_by(_RUNTIME.r_version):
+                raise RuntimeStateError(
+                    f"R {_RUNTIME.r_version} is already running; r_version {spec} needs a new "
+                    "Python process.")
+        if environment is not None and _RUNTIME.environment is not environment:
+            _RUNTIME.use_environment(environment)
     return _RUNTIME
 
 
@@ -428,13 +637,18 @@ def diagnostics() -> Dict[str, Any]:
     return configure().info()
 
 
-def import_package(name: str, *, lib_loc: Optional[Sequence[str]] = None):
+def import_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, version: Any = None,
+                   install: Any = False, environment: Any = None, **source_options: Any):
     """Import an installed R package as a dynamic Python proxy.
 
+    ``version`` (exact or constraint) is checked before loading; ``install`` and
+    ``environment`` enable explicit installation (see :meth:`Runtime.import_package`).
+
     No wrapper or registry entry is needed: exports and signatures are discovered
-    from the live R namespace. ``lib_loc`` searches additional library paths first.
+    from the live R namespace. ``lib_loc`` restricts the search to those libraries.
     """
-    return configure().import_package(name, lib_loc=lib_loc)
+    return configure(environment=environment).import_package(
+        name, lib_loc=lib_loc, version=version, install=install, **source_options)
 
 
 class R:

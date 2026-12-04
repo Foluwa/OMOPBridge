@@ -12,9 +12,16 @@ responsibilities and removed (no flat module retained beside the package).
 
 Public API for 0.1: `configure`, `diagnostics`, `import_package`, `Runtime`,
 `Package`, `RFunction`, `RObject`, `r` (`vector`, `na`, `formula`, `expr`, `eval`,
-`missing`), `register_converter`, typed errors. `Environment`, `install_package`,
-`datasets` (OMOP), `artifacts`, `applications`, `reports` are not exposed until
-implemented.
+`missing`), `register_converter`, typed errors. Phase 3 added `Environment`,
+`install_package`, `InstallResult`, `VersionSpec`, `RInstallation`,
+`find_r_installations`, `r_installation`, `select_r`, new errors and
+`configure(r_home=, r_version=, environment=)`, plus `environment.py` and `cli.py`
+(ADR 0006). Phase 4 added `lock`, `restore`, `RestoreResult`, `compare`, `snapshot`,
+`compatibility` (module `compatibility.py`), `annotate`, `validate_arguments`,
+`Package.function_metadata/package_info/export_metadata`, `CompatibilityError` and
+`CompatibilityWarning` (ADRs 0007, 0008). `describe()`/`metadata()` keep their
+phase 2 shape. `datasets` (OMOP), `artifacts`, `applications`, `reports` are not
+exposed until implemented.
 
 Naming: `pkg.fn` resolves an exact export, else a unique snake_case alias
 (`t.test`→`t_test`, `readRDS`→`read_rds`); ambiguous aliases raise
