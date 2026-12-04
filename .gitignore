@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+.venv-*/
+venv/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Build outputs
+build/
+dist/
+
+# macOS
+.DS_Store
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# R generated files
+.Rhistory
+.RData
+.Rproj.user/
