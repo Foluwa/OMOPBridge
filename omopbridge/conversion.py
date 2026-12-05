@@ -592,6 +592,14 @@ def _posixct_values(sexp: Any, info: Dict[str, Any], rt: Any) -> List[Optional[_
     return out
 
 
+def _refuse_difftime(info: Dict[str, Any]) -> None:
+    """difftime values are only meaningful with their units: never return bare numbers."""
+    if "difftime" in info["classes"]:
+        raise ConversionError(
+            "R difftime has no faithful Python conversion yet (its units would be lost); keep "
+            "the RObject, or convert explicitly in R, e.g. as.numeric(x, units = \"secs\")")
+
+
 def _special_values(sexp: Any, info: Dict[str, Any], rt: Any) -> Optional[List[Any]]:
     classes = info["classes"]
     if "integer64" in classes:
@@ -603,6 +611,12 @@ def _special_values(sexp: Any, info: Dict[str, Any], rt: Any) -> Optional[List[A
     if "POSIXct" in classes:
         return _posixct_values(sexp, info, rt)
     return None
+
+
+# Classes the native converter represents faithfully (or by documented convention:
+# POSIXlt as its components). Any other class nested inside an explicitly converted value
+# is kept as an RObject instead of being silently reduced to its underlying list/vector.
+_NATIVE_CLASSES = frozenset({"factor", "ordered", "Date", "POSIXct", "POSIXlt", "POSIXt", "integer64"})
 
 
 def _native(sexp: Any, rt: Any, *, scalar: bool, top: bool) -> Any:
@@ -618,6 +632,13 @@ def _native(sexp: Any, rt: Any, *, scalar: bool, top: bool) -> Any:
         if len(set(names)) != len(names):
             raise ConversionError("data.frame has duplicate column names; use converter='pandas'")
         return {n: _native(sexp[i], rt, scalar=False, top=False) for i, n in enumerate(names)}
+    if (not top and info["classes"] and not info["data_frame"]
+            and not set(info["classes"]) <= _NATIVE_CLASSES | {"difftime"}):
+        return RObject(sexp, rt)                  # nested specialised object: preserved
+    if "difftime" in info["classes"]:
+        if top:
+            _refuse_difftime(info)
+        return RObject(sexp, rt)                  # nested: preserved with its units
     values = _special_values(sexp, info, rt)
     if values is None:
         if info["s4"] or t not in _ATOMIC + ("list", "raw"):
@@ -642,7 +663,10 @@ def _native(sexp: Any, rt: Any, *, scalar: bool, top: bool) -> Any:
     if dim:
         if len(dim) != 2:
             if top:
-                raise ConversionError("arrays with more than two dimensions need converter='numpy'")
+                what = ("one-dimensional arrays (such as a table of one factor)" if len(dim) == 1
+                        else "arrays with more than two dimensions")
+                raise ConversionError(f"{what} need converter='numpy' (or as.vector() / "
+                                      "as.data.frame() in R)")
             return RObject(sexp, rt)
         nrow, ncol = dim
         return [[values[i + j * nrow] for j in range(ncol)] for i in range(nrow)]
@@ -654,6 +678,7 @@ def _native(sexp: Any, rt: Any, *, scalar: bool, top: bool) -> Any:
 def _numpy(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
     import numpy as np
     t, classes, na = info["type"], info["classes"], info["na"]
+    _refuse_difftime(info)
     if info["data_frame"] or info["s4"] or t not in _ATOMIC:
         raise ConversionError("converter='numpy' supports atomic vectors, matrices and arrays; "
                               "use converter='pandas' for data frames")
@@ -712,6 +737,7 @@ def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
     import numpy as np
     import pandas as pd
     t, classes, na = info["type"], info["classes"], info["na"]
+    _refuse_difftime(info)
     if "integer64" in classes:
         return pd.array(_int64_values(sexp, info), dtype="Int64")
     if "factor" in classes:

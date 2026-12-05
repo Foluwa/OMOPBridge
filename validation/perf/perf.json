@@ -9,7 +9,7 @@
                  "note": "about 9 min generation, about 70 MB DuckDB file"},
     "synth_10m": {"persons": 10000000, "chunk_size": 1000000, "seed": 20261205, "enabled": false,
                   "timeout_seconds": 21600,
-                  "note": "optional stress test: 32 GB RAM recommended (64 GB comfortable), about 20 GB free disk, about 1.5 h generation; see Performance_Todo_64GB.md"}
+                  "note": "optional stress test: 32 GB RAM recommended (64 GB comfortable), about 20 GB free disk, about 1.5 h generation; see docs/reproducing.md section 7"}
   },
   "workflows": {
     "cohorts": {"description": "CDMConnector concept cohorts and counts; lazy SQL build; database compute; collect and convert the person table",

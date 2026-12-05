@@ -16,15 +16,17 @@ conversion); **not yet validated**.
 |---|---|
 | lossless | 35 |
 | supported with documented representation limitations | 25 |
-| preserved as a native R object | 8 |
+| preserved as a native R object | 9 |
 | explicitly unsupported | 7 |
 | not yet validated | 2 |
 
-Findings recorded as current behaviour (reported for review, policy unchanged):
-F-1 difftime units dropped by the explicit converters; F-2 POSIXlt converts to its components;
-F-3 native conversion of a classed list drops the class; F-4 the error for a 1-D table names
-">2 dimensions"; F-6 Python lists containing `None` become R lists, not vectors with NA;
-F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
+Conversion findings F-1 to F-7 (2026-12-05) and their resolution: F-1 explicit difftime
+conversion now refuses instead of dropping units (nested difftime stays an RObject); F-2
+POSIXlt keeps its documented component form, use as.POSIXct() for timestamps; F-3 nested
+classed values stay RObject in explicit conversion, a top-level classed list still becomes a
+dict by design; F-4 the one-dimensional table error is corrected; F-6 lists containing `None`
+stay R lists, use r.vector() for typed NA; F-7 Date columns return from pandas as POSIXct,
+use Series.dt.date (no midnight inference).
 
 ## Logical
 
@@ -79,7 +81,7 @@ F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
 | `character-to-r` | Python → R | str, NumPy U/S, pandas object/string → character (UTF-8) | automatic argument conversion; r.vector(values, kind) | lossless | — | None / pd.NA → NA | — | NumPy S (bytes) must be valid UTF-8 | `tests/test_conversion_contract.py::test_contract[character-to-r]` |
 | `character-refused` | Python → R | text with NUL; invalid UTF-8 bytes → — | automatic argument conversion | explicitly unsupported | refused instead of truncated/corrupted | — | — | — | `tests/test_conversion_contract.py::test_contract[character-refused]`<br>`tests/test_conversion_precision.py::test_strings_with_nul_are_refused_instead_of_truncated` |
 | `character-round-trip` | R → Python → R | character → str → character | to_python() | lossless | — | — | identical() | — | `tests/test_conversion_contract.py::test_contract[character-round-trip]` |
-| `non-utf8-native-encoding` | R → Python | latin1 / native-encoded strings → str | to_python() | not yet validated | — | — | — | only UTF-8 sessions are tested | `tests/test_conversion_contract.py::test_contract[non-utf8-native-encoding]` |
+| `non-utf8-native-encoding` | R → Python | latin1 / native-encoded strings → str | to_python() | not yet validated | — | — | — | unvalidated: every tested R session runs in a UTF-8 locale, where R marks text UTF-8. Needs runs in a non-UTF-8 locale (e.g. LANG=en_US.ISO-8859-1, Windows code pages) with latin1-marked and unmarked strings, compared with native R's enc2utf8() | `tests/test_conversion_contract.py::test_contract[non-utf8-native-encoding]` |
 
 ## Binary
 
@@ -105,6 +107,7 @@ F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
 | `date-pandas-numpy` | R → Python | Date → pandas datetime64 / NumPy datetime64[D] | to_pandas() / to_python(converter='pandas'); to_python(converter='numpy') | supported with documented representation limitations | — | NA → NaT | — | outside 1677–2262 pandas uses datetime64[s]; outside years 1–9999 refused | `tests/test_conversion_contract.py::test_contract[date-pandas-numpy]` |
 | `date-to-r` | Python → R | date, NumPy datetime64[D] → Date | automatic argument conversion; r.vector(values, kind) | lossless | — | None (r.vector) → NA | — | — | `tests/test_conversion_contract.py::test_contract[date-to-r]` |
 | `date-round-trip` | Python → R → Python | date → Date → date | r.vector(values, kind); native | lossless | — | — | — | — | `tests/test_conversion_contract.py::test_contract[date-round-trip]` |
+| `date-column-pandas-guidance` | R → Python → R | Date column via pandas → datetime.date → Date | to_pandas() / to_python(converter='pandas'); automatic argument conversion | supported with documented representation limitations | — | — | — | F-7: a pandas datetime64 column returns as POSIXct; use Series.dt.date for Date. Midnight timestamps are never inferred to be dates | `tests/test_conversion_contract.py::test_contract[date-column-pandas-guidance]` |
 
 ## Timestamps
 
@@ -115,13 +118,13 @@ F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
 | `posixct-numpy` | R → Python | POSIXct → NumPy datetime64[ns] (UTC, naive) | to_python(converter='numpy') | supported with documented representation limitations | as pandas | NA → NaT | — | time zone dropped (values are UTC) | `tests/test_conversion_contract.py::test_contract[posixct-numpy]` |
 | `posixct-to-r` | Python → R | datetime, pandas Timestamp, NumPy datetime64 → POSIXct | automatic argument conversion; r.vector(values, kind) | supported with documented representation limitations | nearest double (≈0.24 µs resolution at current dates) | NaT → NA | — | naive = UTC; fixed-offset zones become UTC (same instant) | `tests/test_conversion_contract.py::test_contract[posixct-to-r]`<br>`tests/test_conversion_precision.py::test_numpy_nanosecond_datetimes_become_the_nearest_r_double` |
 | `posixct-round-trip` | R → Python → R | POSIXct double → pandas → POSIXct | to_pandas() / to_python(converter='pandas') | supported with documented representation limitations | — | — | the R double round-trips identically; an arbitrary ns input returns as the nearest double, not the original ns | — | `tests/test_conversion_contract.py::test_contract[posixct-round-trip]` |
-| `posixlt` | R → Python | POSIXlt → dict of components | to_python() | supported with documented representation limitations | — | — | — | finding F-2: components, not a timestamp; convert with as.POSIXct() in R first | `tests/test_conversion_contract.py::test_contract[posixlt]` |
+| `posixlt` | R → Python | POSIXlt → dict of components | to_python() | supported with documented representation limitations | — | — | — | components by documented convention (F-2); for a timestamp call as.POSIXct() in R first (e.g. base['as.POSIXct'](x)) | `tests/test_conversion_contract.py::test_contract[posixlt]` |
 
 ## Durations
 
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
-| `difftime` | R → Python | difftime → float (units dropped) | to_python(); to_python(converter='numpy'); to_pandas() / to_python(converter='pandas') | supported with documented representation limitations | — | NA → None / NaN | — | finding F-1: the units attribute is dropped; kept on the RObject (attr('units')) | `tests/test_conversion_contract.py::test_contract[difftime]` |
+| `difftime` | R → Python | difftime → RObject (units kept) | automatic return value; to_python(); to_python(converter='numpy'); to_pandas() / to_python(converter='pandas') | preserved as a native R object | — | — | — | explicit conversion refuses (units would be lost; F-1); nested difftime stays an RObject; convert in R, e.g. as.numeric(x, units = 'secs') | `tests/test_conversion_contract.py::test_contract[difftime]` |
 | `timedelta-to-r` | Python → R | timedelta, NumPy timedelta64, pandas Timedelta → — | automatic argument conversion | explicitly unsupported | — | — | — | build difftime in R (as.difftime) | `tests/test_conversion_contract.py::test_contract[timedelta-to-r]` |
 
 ## Categorical
@@ -212,7 +215,7 @@ F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
 
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
-| `s3-s4-r6-extptr` | R → Python | S3, S4, R6, externalptr → RObject (R: R6) | automatic return value | preserved as a native R object | — | — | — | finding F-3: native to_python() of a classed list drops the class | `tests/test_conversion_contract.py::test_contract[s3-s4-r6-extptr]` |
+| `s3-s4-r6-extptr` | R → Python | S3, S4, R6, externalptr → RObject (R: R6) | automatic return value | preserved as a native R object | — | — | — | automatic conversion preserves every classed object; explicit to_python() of a top-level classed list returns a dict without the class (intentional); nested classed values stay RObject (F-3) | `tests/test_conversion_contract.py::test_contract[s3-s4-r6-extptr]` |
 | `attributes` | both | vector with attributes → RObject / list | automatic return value; to_python() | preserved as a native R object | — | — | — | native conversion drops non-structural attributes; handles keep them | `tests/test_conversion_contract.py::test_contract[attributes]` |
 
 ## Database objects
@@ -220,7 +223,7 @@ F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
 | `database-objects` | R → Python | DBI connection, lazy tbl → RObject (explicit collect) (R: DBI, duckdb, dplyr, dbplyr) | automatic return value; to_pandas() / to_python(converter='pandas') | preserved as a native R object | — | — | — | lazy tables are never materialised implicitly | `tests/test_conversion_contract.py::test_contract[database-objects]` |
-| `postgresql-lazy-tables` | R → Python | PostgreSQL lazy tbl → RObject | automatic return value | not yet validated | — | — | — | PostgreSQL is not validated | `tests/test_conversion_contract.py::test_contract[postgresql-lazy-tables]` |
+| `postgresql-lazy-tables` | R → Python | PostgreSQL lazy tbl → RObject | automatic return value | not yet validated | — | — | — | unvalidated: no PostgreSQL server is approved for testing. Needs a disposable server (OMOPBRIDGE_POSTGRES_URL, README) to check lazy tables stay uncollected and collected results convert like the DuckDB case | `tests/test_conversion_contract.py::test_contract[postgresql-lazy-tables]` |
 
 ## Interfaces
 

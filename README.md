@@ -187,7 +187,17 @@ Missing values and representation limits that remain by design:
 - A Python list that contains `None` is heterogeneous and becomes an R list. Use
   `r.vector(values, kind)`, `r.na(kind)` or a nullable pandas Series for typed NA.
 - pandas has no date dtype: a `Date` column returns from pandas to R as POSIXct at UTC
-  midnight. Python `date` objects become `Date`.
+  midnight. Convert it explicitly with `series.dt.date` (Python `date` objects become
+  `Date`). Midnight timestamps are never guessed to be dates.
+- difftime: explicit conversion raises `ConversionError` rather than returning numbers
+  without their units. Keep the `RObject` (`obj.attr("units")`), or convert in R, for example
+  `base.as_numeric(x, units="secs")`. A difftime nested in a list or data frame stays an
+  `RObject`.
+- POSIXlt converts to its components (`sec`, `min`, `hour`, ...). For timestamps, call
+  `base["as.POSIXct"](x)` first.
+- Classed objects: automatic conversion always keeps them as `RObject`. Explicit
+  `to_python()` of a top-level classed list (an S3 object such as an `htest`) returns a dict
+  without the class, by design. Classed values nested inside it stay `RObject`.
 - Every tested conversion, with its status, guarantees and test, is listed in
   [docs/conversion-compatibility.md](docs/conversion-compatibility.md), generated from the
   executable contract in `tests/conversion_contract.py`.
@@ -488,8 +498,9 @@ packages must be installed in R for their tests.
     forked from inside an active session, and never releases inherited R objects.
   - For parallel work, or different R or package versions, use separate processes
     (`multiprocessing` with `spawn`). See the `Runtime` docstring.
-- Not converted automatically: sparse matrices (they stay as `Matrix` objects), difftime,
-  timedelta and complex nested structures. Unsupported conversions raise `ConversionError`.
+- Not converted automatically: sparse matrices (they stay as `Matrix` objects), difftime
+  (explicit conversion refuses), timedelta and complex nested structures. Unsupported
+  conversions raise `ConversionError`.
 - Restore needs the original sources (repositories, Git remotes, local archives) to be
   reachable. Content republished under the same version by a repository cannot be
   detected. Packages installed outside OMOPBridge from local files have unknown origin

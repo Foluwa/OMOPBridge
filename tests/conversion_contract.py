@@ -494,20 +494,30 @@ def posixct_round_trip():
 
 
 def posixlt_current_behaviour():
-    # POSIXlt is an R list of components; the explicit converters expose those components
-    # (finding F-2: not a timestamp). Convert in R with as.POSIXct() first.
+    # POSIXlt is an R list of components; the native converter exposes those components by
+    # documented convention (F-2, retained). For a timestamp, convert with as.POSIXct() in R.
     got = nat(None, 'as.POSIXlt("2020-01-01 10:00:00", tz = "UTC")')
     assert isinstance(got, dict) and got["hour"] == 10 and got["year"] == 120
     x = R('as.POSIXlt("2020-01-01 10:00:00", tz = "UTC")')
     assert x.classes == ("POSIXlt", "POSIXt")
     assert in_r(x, 'inherits(x, "POSIXlt")')                       # preserved handle stays POSIXlt
+    ct = _base()["as.POSIXct"].invoke([x], {}, convert="native")       # the documented explicit route
+    same(ct, dt.datetime(2020, 1, 1, 10, tzinfo=dt.timezone.utc))
 
 
 # durations
-def difftime_current_behaviour():
-    # finding F-1: explicit converters return the numbers and drop the units attribute.
-    same(nat(None, 'as.difftime(c(1.5, NA), units = "hours")'), [1.5, None])
-    assert R('as.difftime(1.5, units = "hours")').attr("units").to_python() == "hours"   # kept on the handle
+def difftime_preserved():
+    # F-1 (fixed): no explicit converter returns bare numbers without their units.
+    code = 'as.difftime(c(1.5, NA), units = "hours")'
+    for conv in (None, "numpy", "pandas"):
+        refuses(lambda: nat(conv, code), match="units")
+    refuses(lambda: R(f"data.frame(d = {code})").to_pandas(), match="units")
+    x = _om().r.eval(code)                                              # automatic: preserved
+    assert isinstance(x, _om().RObject) and x.attr("units").to_python() == "hours"
+    nested = nat(None, f"list(d = {code})")["d"]                        # nested: preserved, units kept
+    assert isinstance(nested, _om().RObject) and in_r(nested, f"identical(x, {code})")
+    secs = _base().as_numeric.invoke([x], {"units": "secs"}, convert="native")   # explicit route in R
+    same(secs, [5400.0, None])
 
 
 def timedelta_to_r_refused():
@@ -631,7 +641,8 @@ def table_current_behaviour():
     np = _np()
     assert_array(nat("numpy", 'table(c("a", "b", "a"))'), np.array([2, 1], dtype=np.int32))
     assert_array(nat("numpy", 'table(c(1, 1, 2), c("x", "y", "y"))'), np.array([[1, 1], [0, 1]], dtype=np.int32))
-    refuses(lambda: nat(None, 'table(c("a", "b", "a"))'))          # finding F-4: message says ">2 dims"
+    refuses(lambda: nat(None, 'table(c("a", "b", "a"))'), match="one-dimensional")   # F-4 (fixed)
+    refuses(lambda: nat(None, "array(1:8, c(2, 2, 2))"), match="more than two dimensions")
     refuses(lambda: nat("pandas", 'table(c("a", "b", "a"))'))
     t = R('table(c("a", "b", "a"))')
     assert t.classes == ("table",) and _base().names(t) == ["a", "b"]   # labels via the handle
@@ -700,6 +711,19 @@ def dataframe_round_trip():
     assert got["a"].tolist() == [1, 2] and got["b"].tolist() == ["x", None]
 
 
+def date_column_explicit_guidance():
+    # F-7: pandas has no date dtype. Convert Date columns explicitly to datetime.date objects
+    # (Series.dt.date) to send them back as R Date; no midnight-based inference is made.
+    pd = _pd()
+    s = R('data.frame(d = as.Date(c("2020-01-01", NA)))').to_pandas()["d"]
+    assert in_r(s, "inherits(x, 'POSIXct')")                            # the documented limitation
+    explicit = s.dt.date.astype(object).where(s.notna(), None)
+    assert in_r(explicit, 'identical(x, as.Date(c("2020-01-01", NA)))')
+    assert in_r(pd.DataFrame({"d": explicit}), 'identical(x$d, as.Date(c("2020-01-01", NA)))')
+    midnight = series(pd.to_datetime(["2020-01-01"]))                   # midnight timestamps stay POSIXct
+    assert in_r(midnight, "inherits(x, 'POSIXct')")
+
+
 def dataframe_empty_and_large():
     np, pd = _np(), _pd()
     e = R("data.frame(a = integer(0), b = character(0))").to_pandas()
@@ -766,7 +790,12 @@ def s3_s4_r6_extptr():
     om = _om()
     s3 = om.r.eval("structure(list(a = 1), class = 'myS3')")
     assert s3.classes == ("myS3",) and in_r(s3, 'inherits(x, "myS3")')
-    same(s3.to_python(), {"a": 1.0})                                     # finding F-3: class dropped
+    same(s3.to_python(), {"a": 1.0})            # explicit, top level: class intentionally not represented
+    nested = om.r.eval("list(x = structure(list(a = 1), class = 'myS3'), y = structure(1:2, class = 'myV'))",
+                       convert="preserve").to_python()
+    assert isinstance(nested["x"], om.RObject) and nested["x"].classes == ("myS3",)   # F-3 (fixed): preserved
+    assert isinstance(nested["y"], om.RObject) and in_r(nested["y"], "identical(x, structure(1:2, class = 'myV'))")
+    assert isinstance(om.r.eval("list(structure(list(a = 1), class = 'myS3'))"), om.RObject)   # automatic
     s4 = om.r.eval("methods::setClass('OMBContractS4', representation(x = 'numeric')); "
                    "methods::new('OMBContractS4', x = 1)")
     assert s4.is_s4 and s4.slot("x").to_python() == 1.0 and in_r(s4, "methods::is(x, 'OMBContractS4')")
@@ -983,11 +1012,12 @@ CASES: List[Case] = [
          posixct_round_trip, roundtrip="the R double round-trips identically; an arbitrary ns input "
          "returns as the nearest double, not the original ns"),
     Case("posixlt", "Timestamps", _R_, "POSIXlt", "dict of components", NAT, LIMITED, posixlt_current_behaviour,
-         limitations="finding F-2: components, not a timestamp; convert with as.POSIXct() in R first"),
+         limitations="components by documented convention (F-2); for a timestamp call as.POSIXct() "
+         "in R first (e.g. base['as.POSIXct'](x))"),
     # durations
-    Case("difftime", "Durations", _R_, "difftime", "float (units dropped)", f"{NAT}; {NP}; {PD}", LIMITED,
-         difftime_current_behaviour, missing="NA → None / NaN",
-         limitations="finding F-1: the units attribute is dropped; kept on the RObject (attr('units'))"),
+    Case("difftime", "Durations", _R_, "difftime", "RObject (units kept)", f"{AUTO}; {NAT}; {NP}; {PD}", PRESERVED,
+         difftime_preserved, limitations="explicit conversion refuses (units would be lost; F-1); nested "
+         "difftime stays an RObject; convert in R, e.g. as.numeric(x, units = 'secs')"),
     Case("timedelta-to-r", "Durations", _P, "timedelta, NumPy timedelta64, pandas Timedelta", "—", ARG, UNSUPPORTED,
          timedelta_to_r_refused, limitations="build difftime in R (as.difftime)"),
     # factors
@@ -1036,6 +1066,10 @@ CASES: List[Case] = [
          f"{PD}; {ARG}", LIMITED, dataframe_round_trip,
          roundtrip="identical() per column, except double NA → NaN and Date → POSIXct",
          limitations="finding F-7: a Date column returns as POSIXct (UTC midnight); pandas has no date dtype"),
+    Case("date-column-pandas-guidance", "Dates", _RPR, "Date column via pandas", "datetime.date → Date",
+         f"{PD}; {ARG}", LIMITED, date_column_explicit_guidance,
+         limitations="F-7: a pandas datetime64 column returns as POSIXct; use Series.dt.date for Date. "
+         "Midnight timestamps are never inferred to be dates"),
     Case("dataframe-empty-large", "Data frames", "both", "empty and 200,000-row frames", "DataFrame / data.frame",
          f"{PD}; {ARG}", LOSSLESS, dataframe_empty_and_large),
     Case("tibble-data-table", "Specialised tables", _R_, "tibble, data.table", "pandas DataFrame", PD, LIMITED,
@@ -1054,7 +1088,9 @@ CASES: List[Case] = [
     Case("environments", "Environments", _R_, "environment", "RObject (same environment)", AUTO, PRESERVED,
          environment_preserved),
     Case("s3-s4-r6-extptr", "Specialised objects", _R_, "S3, S4, R6, externalptr", "RObject", AUTO, PRESERVED,
-         s3_s4_r6_extptr, limitations="finding F-3: native to_python() of a classed list drops the class",
+         s3_s4_r6_extptr, limitations="automatic conversion preserves every classed object; explicit "
+         "to_python() of a top-level classed list returns a dict without the class (intentional); "
+         "nested classed values stay RObject (F-3)",
          requires=("R6",)),
     Case("attributes", "Specialised objects", "both", "vector with attributes", "RObject / list",
          f"{AUTO}; {NAT}", PRESERVED, attributes_on_handles,
@@ -1079,9 +1115,13 @@ CASES: List[Case] = [
          unsupported_python_inputs, limitations="ConversionError names register_converter"),
     # declared, not yet validated
     Case("non-utf8-native-encoding", "Character", _R_, "latin1 / native-encoded strings", "str", NAT, NOT_VALIDATED,
-         lambda: None, limitations="only UTF-8 sessions are tested"),
+         lambda: None, limitations="unvalidated: every tested R session runs in a UTF-8 locale, where R "
+         "marks text UTF-8. Needs runs in a non-UTF-8 locale (e.g. LANG=en_US.ISO-8859-1, Windows "
+         "code pages) with latin1-marked and unmarked strings, compared with native R's enc2utf8()"),
     Case("postgresql-lazy-tables", "Database objects", _R_, "PostgreSQL lazy tbl", "RObject", AUTO, NOT_VALIDATED,
-         lambda: None, limitations="PostgreSQL is not validated"),
+         lambda: None, limitations="unvalidated: no PostgreSQL server is approved for testing. Needs a "
+         "disposable server (OMOPBRIDGE_POSTGRES_URL, README) to check lazy tables stay uncollected and "
+         "collected results convert like the DuckDB case"),
 ]
 
 assert len({c.id for c in CASES}) == len(CASES), "duplicate case ids"
@@ -1114,11 +1154,13 @@ def render_markdown() -> str:
         "|---|---|",
     ] + [f"| {s} | {n} |" for s, n in counts.items()] + [
         "",
-        "Findings recorded as current behaviour (reported for review, policy unchanged):",
-        "F-1 difftime units dropped by the explicit converters; F-2 POSIXlt converts to its components;",
-        "F-3 native conversion of a classed list drops the class; F-4 the error for a 1-D table names",
-        "\">2 dimensions\"; F-6 Python lists containing `None` become R lists, not vectors with NA;",
-        "F-7 a Date column returns from pandas as POSIXct (pandas has no date dtype).",
+        "Conversion findings F-1 to F-7 (2026-12-05) and their resolution: F-1 explicit difftime",
+        "conversion now refuses instead of dropping units (nested difftime stays an RObject); F-2",
+        "POSIXlt keeps its documented component form, use as.POSIXct() for timestamps; F-3 nested",
+        "classed values stay RObject in explicit conversion, a top-level classed list still becomes a",
+        "dict by design; F-4 the one-dimensional table error is corrected; F-6 lists containing `None`",
+        "stay R lists, use r.vector() for typed NA; F-7 Date columns return from pandas as POSIXct,",
+        "use Series.dt.date (no midnight inference).",
         "",
     ]
     for cat in dict.fromkeys(c.category for c in CASES):

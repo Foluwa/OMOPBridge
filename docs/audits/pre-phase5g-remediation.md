@@ -571,6 +571,49 @@ All six remediation baselines are kept in `validation-results/baselines/performa
 - Benchmark and baseline artefacts are copied byte for byte. They contain local absolute
   paths, as the earlier archive does: the archive is local evidence, not for publication.
 
+## Post-checkpoint conversion corrections (after commit `5c2f89c`)
+
+These are recorded separately from the final remediation baseline. That baseline
+(`20261205T153018` / `20261205T154733`, fingerprint `7ef5b164…`) is the committed
+checkpoint tree and remains the reference. After this change, `omopbridge/` + `validation/`
+hash to `f14a222cf96e12355d546abe55c0a3cd01c20ef44af40b8231ebb52414a99348`: the
+`conversion.py` changes, plus two documentation strings in `validation/perf/perf.json` and
+`validation/status.json` that now point to `docs/reproducing.md` §7. No performance
+baseline was rerun: the change touches only difftime handling and classed values nested
+in explicit native conversion.
+
+| Finding | Decision | Change | Test (contract case) |
+|---|---|---|---|
+| F-1 difftime units lost | fix | `to_python()` (native, NumPy, pandas) and `to_pandas()` refuse difftime with guidance; nested difftime stays an `RObject`; automatic conversion already preserved it | `difftime` (now *preserved*) |
+| F-2 POSIXlt components | retain | documented; `base["as.POSIXct"](x)` route tested | `posixlt` |
+| F-3 class loss | fix (nested) | investigation: automatic conversion always preserved classed objects; explicit `to_python()` dropped classes at every level (e.g. an `lm` fit's nested `qr`). Top-level explicit conversion of a classed list still returns a dict (documented, intentional); nested classed values without built-in or registered conversion now stay `RObject`. Factor, Date, POSIXct, POSIXlt and integer64 keep their native conversions | `s3-s4-r6-extptr` |
+| F-4 table message | fix | "one-dimensional arrays (such as a table of one factor) need converter='numpy'" | `table` |
+| F-6 list with `None` | retain | documented; `r.vector(values, kind)` for typed NA | `missing-none-in-list` |
+| F-7 Date via pandas | retain | documented; `Series.dt.date` guidance tested; no midnight inference | `date-column-pandas-guidance` (new) |
+
+**Not-yet-validated contract cases:**
+- `non-utf8-native-encoding`: every tested session runs in a UTF-8 locale. Validating it
+  needs runs in a non-UTF-8 locale (an ISO-8859-1 locale, or Windows code pages) with
+  latin1-marked and unmarked strings, compared with R's `enc2utf8()`.
+- `postgresql-lazy-tables`: no PostgreSQL server is approved. Validating it needs a
+  disposable server (`OMOPBRIDGE_POSTGRES_URL`).
+
+**Verification** (fingerprint `f14a222c…`, the same at the start and end):
+
+| Check | Result |
+|---|---|
+| 10 benchmarks | 0 failed; 203 exact, 4 equivalent, 3 not validated (210) |
+| original suite | 43 passed |
+| offline suite | 368 passed, 13 skipped |
+| network suite | 376 passed, 5 skipped |
+| runtime safety | 22 passed (2 further runs) |
+| contract | 79 passed (76 cases + 3 checks on the contract itself), 2 declared not yet validated; 78 cases in all |
+
+**CI:** both workflows are temporarily `workflow_dispatch` only (see `docs/reproducing.md`
+§8). The checkpoint push could not trigger any workflow: the repository had none before,
+and the pushed ones have no automatic triggers. No run has been dispatched, so no CI
+result exists yet.
+
 ## Phase 5G readiness
 
 **Ready to start after review and the checkpoint commit.**
