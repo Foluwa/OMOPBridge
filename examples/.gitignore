@@ -1,0 +1,15 @@
+# Quarto working files (Quarto adds these itself when rendering)
+/.quarto/
+**/*.quarto_ipynb
+# Quarto render intermediates and HTML outputs of the .qmd files in this folder
+# (regenerate with `quarto render`; see README.md)
+*.rmarkdown
+*_files/
+/benchmark.html
+/validation-report.html
+# Plots, tables, widgets and CSVs written by the notebooks (regenerated on every run)
+/outputs/
+# Jupyter and RStudio session state
+.ipynb_checkpoints/
+.Rproj.user/
+.Rhistory

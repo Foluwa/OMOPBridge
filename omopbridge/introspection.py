@@ -88,12 +88,12 @@ def _public(param: Dict[str, Any]) -> Dict[str, Any]:
 
 def s3_method_arguments(package: str, name: str, rt: Any) -> List[str]:
     from .runtime import plain
-    return _as_list(plain(rt.run("s3_method_args", rt.ro.StrVector([name]), rt.ro.StrVector([package]))))
+    return _as_list(plain(rt.run("s3_method_args", rt.strs([name]), rt.strs([package]))))
 
 
 def help_text(package: str, name: str, rt: Any) -> Optional[str]:
     from .runtime import plain
-    return plain(rt.run("help_text", rt.ro.StrVector([package]), rt.ro.StrVector([name])))
+    return plain(rt.run("help_text", rt.strs([package]), rt.strs([name])))
 
 
 def signature(info: Optional[Dict[str, Any]]) -> Optional[_inspect.Signature]:
@@ -174,7 +174,7 @@ def clear_annotations() -> None:
 def rd_documentation(package: str, name: str, rt: Any) -> Optional[Dict[str, Any]]:
     """Title, description, value and per-argument text from the installed Rd page."""
     from .runtime import plain
-    data = plain(rt.run("rd_info", rt.ro.StrVector([package]), rt.ro.StrVector([name])))
+    data = plain(rt.run("rd_info", rt.strs([package]), rt.strs([name])))
     if not data:
         return None
     args: Dict[str, str] = {}

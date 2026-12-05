@@ -205,3 +205,55 @@ def git_fixture(tmp_path_factory):
     _git(repo, "commit", "-q", "-am", "B")
     sha_b = _git(repo, "rev-parse", "HEAD")
     return {"url": "file://" + str(repo), "path": repo, "a": sha_a, "b": sha_b}
+
+
+# -- R prerequisite checks -----------------------------------------------------------------
+# Only a package that is genuinely *not installed* may turn into a skip. A broken R (missing
+# Rscript, R failing to start or crashing), an installed package that fails to load (a
+# dependency or installation problem) or a configured library path that does not exist is
+# an error: a configured environment must never report such failures as skips.
+_PROBE_R = r"""
+inst <- rownames(installed.packages())
+for (p in commandArgs(TRUE)) {
+  if (!p %in% inst) { cat("MISSING", p, "\n"); next }
+  ok <- tryCatch({ suppressPackageStartupMessages(loadNamespace(p)); TRUE },
+                 error = function(e) gsub("[\r\n]+", " ", conditionMessage(e)))
+  if (isTRUE(ok)) cat("OK", p, "\n") else cat("BROKEN", p, ok, "\n")
+}
+cat("DONE\n")
+"""
+_PROBE_CACHE = {}
+# Library variables as *you* configured them: captured when pytest imports this file, before
+# any test starts the embedded R (which writes R's own defaults into os.environ).
+_USER_R_LIBS = {v: os.environ.get(v, "") for v in ("R_LIBS", "R_LIBS_USER", "R_LIBS_SITE")}
+
+
+def r_missing_packages(packages):
+    """R packages from ``packages`` that are not installed (callers may skip for these).
+
+    Raises RuntimeError (a test error, never a skip) if R itself is unusable, if a configured
+    library path does not exist, or if an installed package fails to load."""
+    key = tuple(packages)
+    if key in _PROBE_CACHE:
+        return list(_PROBE_CACHE[key])
+    rscript = shutil.which("Rscript")
+    if rscript is None:
+        raise RuntimeError("Rscript is not on PATH: R is required for this test suite")
+    # library paths *you* configured (R's own defaults, e.g. an absent site library, are normal)
+    for var, value in _USER_R_LIBS.items():
+        for d in filter(None, value.split(os.pathsep)):
+            if "%" not in d and not os.path.isdir(os.path.expanduser(d)):
+                raise RuntimeError(f"R environment problem: {var} names a library that does not exist: {d}")
+    env = {k: v for k, v in os.environ.items() if k != "R_HOME"}
+    proc = subprocess.run([rscript, "--no-init-file", "-e", _PROBE_R, *packages], capture_output=True,
+                          text=True, timeout=900, env=env)
+    lines = proc.stdout.splitlines()
+    if proc.returncode != 0 or "DONE" not in lines:
+        raise RuntimeError(f"R failed while checking packages (exit {proc.returncode}): "
+                           f"{(proc.stderr or proc.stdout)[-1500:]}")
+    bad = [line for line in lines if line.startswith("BROKEN")]
+    if bad:
+        raise RuntimeError("R environment problem (not a missing optional package): " + "; ".join(bad))
+    missing = [line.split()[1] for line in lines if line.startswith("MISSING")]
+    _PROBE_CACHE[key] = missing
+    return list(missing)

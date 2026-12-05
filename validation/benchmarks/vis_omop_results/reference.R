@@ -1,0 +1,31 @@
+# Native R reference for the vis_omop_results benchmark (see spec.json).
+source(Sys.getenv("OMB_VALIDATION_R"))
+p <- omb_params()
+suppressMessages(suppressWarnings({
+  library(visOmopResults)
+  res <- mockSummarisedResult()
+  omb_record("input_result", res)
+  omb_record("input_settings", settings(res))
+  omb_record("filter_group", filterGroup(res, cohort_name == "cohort1"))
+  omb_record("filter_strata", filterStrata(res, sex == "Female"))
+  omb_record("filter_settings", filterSettings(res, result_type == "mock_summarised_result"))
+  omb_record("split_group", splitGroup(res))
+  omb_record("split_strata", splitStrata(res))
+  omb_record("split_all", splitAll(res))
+  omb_record("unite_strata", uniteStrata(splitStrata(res), cols = c("age_group", "sex")))
+  omb_record("add_settings", addSettings(res))
+  omb_record("tidy", tidy(res))
+  omb_record("pivot_estimates", pivotEstimates(res, pivotEstimatesBy = "estimate_name"))
+  omb_record("format_value", formatEstimateValue(res, decimals = unlist(p$decimals)))
+  omb_record("format_name", formatEstimateName(formatEstimateValue(res), estimateName = unlist(p$estimate_name)))
+  omb_record("format_min_cell", formatMinCellCount(res))
+  omb_record("format_header", formatHeader(formatEstimateName(formatEstimateValue(res), estimateName = unlist(p$estimate_name)),
+                                           header = c("Cohort", "cohort_name")))
+  omb_record("vis_omop_table", visOmopTable(res, estimateName = unlist(p$estimate_name),
+                                             header = c("cohort_name"), type = "tibble"))
+  omb_record("vis_table", visTable(tidy(res), type = "tibble"))
+  omb_record("plot_bar_class", class(barPlot(filterStrata(res, sex != "overall"), x = "sex", y = "count",
+                                             facet = "cohort_name", colour = "sex")))
+  omb_record("gt_class", class(visOmopTable(res, estimateName = unlist(p$estimate_name), type = "gt")))
+}))
+omb_write()

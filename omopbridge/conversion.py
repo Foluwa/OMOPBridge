@@ -22,8 +22,23 @@ import numbers
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import functools
+
 from .exceptions import ConversionError, IntegerOverflowError
 from .objects import RObject
+
+
+def _locked(fn: Callable) -> Callable:
+    """Run a conversion entry point inside the runtime's session (the R lock).
+
+    Conversion constructs R vectors and reads R-owned memory (iteration, indexing,
+    buffers), so it must never run outside the lock. Sessions are re-entrant: recursive
+    calls on the same thread only count depth."""
+    @functools.wraps(fn)
+    def wrapper(value: Any, rt: Any, *args: Any, **kwargs: Any) -> Any:
+        with rt.session():
+            return fn(value, rt, *args, **kwargs)
+    return wrapper
 
 INT32_MAX = 2**31 - 1          # R integer range; -2**31 is NA_integer_
 DOUBLE_EXACT = 2**53           # largest magnitude where every integer is an exact double
@@ -112,6 +127,43 @@ def _set_attr(vec: Any, name: str, value: Any, rt: Any) -> Any:
     return rt.run("set_attr", vec, rt.ri.StrSexpVector([name]), value)
 
 
+def _strings(vals: List[Any]) -> List[Any]:
+    """R character vectors cannot hold NUL: reject it instead of letting R truncate the
+    string silently at the NUL."""
+    for i, v in enumerate(vals):
+        if isinstance(v, str) and "\x00" in v:
+            raise ConversionError(f"string at position {i} contains a NUL character, which R "
+                                  "character vectors cannot hold")
+    return vals
+
+
+def _exact_double(v: Any) -> float:
+    """float(v), refusing values that a double cannot represent exactly (e.g. Fraction(1, 3),
+    NumPy longdouble beyond double precision): conversion never rounds silently."""
+    f = float(v)
+    if not isinstance(v, (float, int)) and not math.isnan(f) and f != v:
+        raise ConversionError(f"{v!r} cannot be represented exactly as an R double; convert it "
+                              "explicitly (e.g. float(value)) if rounding is intended")
+    return f
+
+
+def _posixct_ns(sexp: Any, na: Any) -> Optional[Any]:
+    """Nanoseconds since the epoch for R POSIXct doubles, exactly rounded to the nearest
+    nanosecond (whole seconds and the exact fractional part are combined separately).
+    The result converts back to the identical double. None if any value lies outside
+    datetime64[ns] (about 1677-2262); callers then use microseconds."""
+    import numpy as np
+    secs = np.frombuffer(_raw_bytes(sexp), dtype=np.float64).copy()
+    missing = np.asarray(na, dtype=bool) | np.isnan(secs)
+    whole = np.floor(np.where(missing, 0.0, secs))
+    if whole.size and (whole.min() < -9.2e9 or whole.max() > 9.2e9):
+        return None
+    ns = whole.astype(np.int64) * 1_000_000_000 + np.rint((np.where(missing, 0.0, secs) - whole) * 1e9).astype(np.int64)
+    out = ns.view("datetime64[ns]").copy()
+    out[missing] = np.datetime64("NaT")
+    return out
+
+
 def _datetime_seconds(x: _dt.datetime) -> float:
     if x.tzinfo is None or x.utcoffset() is None:
         x = x.replace(tzinfo=_dt.timezone.utc)  # naive datetimes are UTC (documented)
@@ -130,6 +182,11 @@ def _tz_name(x: _dt.datetime) -> str:
 
 # -- Python -> R ------------------------------------------------------------------
 def vector(values: Sequence[Any], kind: str, rt: Any) -> Any:
+    with rt.session():   # constructs R vectors: under the R lock
+        return _vector(values, kind, rt)
+
+
+def _vector(values: Sequence[Any], kind: str, rt: Any) -> Any:
     """Build a typed R vector. ``None`` elements become the kind's NA."""
     ro, ri = rt.ro, rt.ri
     vals = list(values)
@@ -150,11 +207,11 @@ def vector(values: Sequence[Any], kind: str, rt: Any) -> Any:
         for v in vals:
             if _is_int(v) and abs(int(v)) > DOUBLE_EXACT:
                 raise _overflow(int(v), "an R double")
-        return ro.FloatVector([ri.NA_Real if v is None else float(v) for v in vals])
+        return ro.FloatVector([ri.NA_Real if v is None else _exact_double(v) for v in vals])
     if kind == "character":
         if not all(v is None or isinstance(v, str) for v in vals):
             raise ConversionError("character vectors accept str or None")
-        return ro.StrVector([ri.NA_Character if v is None else v for v in vals])
+        return ro.StrVector([ri.NA_Character if v is None else v for v in _strings(vals)])
     if kind == "complex":
         if not all(v is None or isinstance(v, numbers.Complex) for v in vals):
             raise ConversionError("complex vectors accept numbers or None")
@@ -232,6 +289,7 @@ def _named_list(mapping: Mapping, rt: Any) -> Any:
     return _set_attr(lst, "names", ri.StrSexpVector(keys), rt)
 
 
+@_locked
 def to_r(value: Any, rt: Any) -> Any:
     """Convert a Python value to an R object (rpy2 Sexp) for the given runtime."""
     ri = rt.ri
@@ -239,6 +297,9 @@ def to_r(value: Any, rt: Any) -> Any:
         return rt.check_owned(value)
     if isinstance(value, ri.Sexp):
         return value
+    native = getattr(value, "__omopbridge_sexp__", None)
+    if native is not None:  # an R function proxy passed as an argument (e.g. lapply(x, fn))
+        return native(rt)
     if value is missing:
         raise ConversionError("r.missing can only be used directly as a function argument")
     for typ, fn in _PY_CONVERTERS:
@@ -294,11 +355,24 @@ def _from_numpy(arr: Any, rt: Any) -> Any:
         else:
             vec = ro.IntVector(np.ascontiguousarray(flat, dtype=np.int32))
     elif kind == "f":
-        vec = ro.FloatVector(np.ascontiguousarray(flat, dtype=np.float64))
+        as64 = np.ascontiguousarray(flat, dtype=np.float64)
+        if flat.dtype.itemsize > 8 and not np.array_equal(as64.astype(flat.dtype), flat, equal_nan=True):
+            raise ConversionError(f"NumPy {flat.dtype} values cannot be represented exactly as R "
+                                  "doubles; convert explicitly (e.g. .astype(float)) if rounding is intended")
+        vec = ro.FloatVector(as64)
     elif kind == "c":
         vec = ro.ComplexVector([complex(v) for v in flat])
-    elif kind in "US":
-        vec = ro.StrVector([str(v) for v in flat])
+    elif kind == "U":
+        vec = ro.StrVector(_strings([str(v) for v in flat]))
+    elif kind == "S":                      # bytes: decoded as UTF-8 (R's text encoding), strictly
+        vals = []
+        for i, v in enumerate(flat):
+            try:
+                vals.append(bytes(v).decode("utf-8"))
+            except UnicodeDecodeError as exc:
+                raise ConversionError(f"NumPy bytes element {i} is not valid UTF-8 ({exc.reason} at "
+                                      f"byte {exc.start}); decode it explicitly before passing it to R") from None
+        vec = ro.StrVector(_strings(vals))
     elif kind == "M":
         unit = np.datetime_data(arr.dtype)[0]
         if unit in ("Y", "M", "W", "D"):
@@ -307,9 +381,17 @@ def _from_numpy(arr: Any, rt: Any) -> Any:
                     for d in days]
             vec = vector(vals, "date", rt)
         else:
-            us = flat.astype("datetime64[us]")
-            nat = np.isnat(us)
-            secs = us.astype(np.int64) / 1e6
+            # seconds from each value's own unit (nearest double; R POSIXct is a double):
+            # sub-microsecond units are no longer truncated to microseconds
+            unit, count = np.datetime_data(flat.dtype)
+            nat = np.isnat(flat)
+            ticks = flat.view(np.int64) * count
+            per_second = int(round(np.timedelta64(1, "s") / np.timedelta64(1, unit)))
+            # whole seconds stay exact integers; only the fraction is divided, so the sum is
+            # the nearest double (int64 -> float conversion above 2**53 would round twice)
+            whole, frac = np.divmod(ticks, per_second) if per_second >= 1 else (ticks, ticks * 0)
+            secs = whole.astype(np.float64) + frac / per_second if per_second >= 1 else \
+                ticks * (np.timedelta64(1, unit) / np.timedelta64(1, "s"))
             vec = ro.FloatVector([ri.NA_Real if n else float(s) for s, n in zip(secs, nat)])
             vec = _set_attr(vec, "class", ri.StrSexpVector(["POSIXct", "POSIXt"]), rt)
             vec = _set_attr(vec, "tzone", ri.StrSexpVector(["UTC"]), rt)
@@ -334,7 +416,7 @@ def _pandas_values(series: Any, rt: Any) -> Any:
     if isinstance(dtype, pd.CategoricalDtype):
         codes = series.cat.codes.to_numpy()
         vec = rt.ro.IntVector([ri.NA_Integer if c < 0 else int(c) + 1 for c in codes])
-        vec = _set_attr(vec, "levels", ri.StrSexpVector([str(c) for c in dtype.categories]), rt)
+        vec = _set_attr(vec, "levels", ri.StrSexpVector(_strings([str(c) for c in dtype.categories])), rt)
         return _set_attr(vec, "class", ri.StrSexpVector(
             ["ordered", "factor"] if dtype.ordered else ["factor"]), rt)
     if pd.api.types.is_datetime64_any_dtype(dtype):
@@ -389,8 +471,8 @@ def _from_pandas(value: Any, rt: Any) -> Any:
             if len(set(labels)) != len(labels):
                 raise ConversionError("DataFrame index must be unique to become R row names")
             row_names = ri.StrSexpVector(labels)
-        return rt.helper("make_data_frame")(cols, ri.StrSexpVector(names),
-                                            ri.IntSexpVector([len(value)]), row_names)
+        return rt.run("make_data_frame", cols, ri.StrSexpVector(names),   # via run: error translation
+                      ri.IntSexpVector([len(value)]), row_names)
     if isinstance(value, pd.Series):
         vec = _pandas_values(value, rt)
         if not (isinstance(value.index, pd.RangeIndex) and value.index.start == 0
@@ -430,6 +512,7 @@ def _atomic_values(sexp: Any, info: Dict[str, Any]) -> List[Any]:
     return [None if na[i] else conv(v) for i, v in enumerate(sexp)]
 
 
+@_locked
 def from_r(sexp: Any, rt: Any) -> Any:
     """Automatic conversion of a call result (lossless cases only)."""
     if sexp is rt.ri.NULL:
@@ -449,6 +532,8 @@ def wrap(sexp: Any, rt: Any) -> Any:
 
 def _raw_bytes(sexp: Any) -> bytes:
     """The vector's memory in R's (column-major) order, whatever buffer shape rpy2 exposes."""
+    if len(sexp) == 0:            # rpy2 cannot expose a buffer for a zero-length vector
+        return b""
     return memoryview(sexp.memoryview()).tobytes(order="A")
 
 
@@ -582,9 +667,11 @@ def _numpy(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
         arr = np.array([np.datetime64("NaT") if d is None else np.datetime64(d, "D")
                         for d in _date_values(sexp, info)], dtype="datetime64[D]")
     elif "POSIXct" in classes:
-        arr = np.array([np.datetime64("NaT") if d is None else
-                        np.datetime64(d.astimezone(_dt.timezone.utc).replace(tzinfo=None), "us")
-                        for d in _posixct_values(sexp, info, rt)], dtype="datetime64[us]")
+        arr = _posixct_ns(sexp, info["na"])   # exact to the nanosecond within datetime64[ns]
+        if arr is None:                       # outside 1677-2262: microseconds (documented)
+            arr = np.array([np.datetime64("NaT") if d is None else
+                            np.datetime64(d.astimezone(_dt.timezone.utc).replace(tzinfo=None), "us")
+                            for d in _posixct_values(sexp, info, rt)], dtype="datetime64[us]")
     elif t in ("logical", "integer"):
         if any(na):
             raise ConversionError(f"{t} vector contains NA, which NumPy {t} arrays cannot hold; "
@@ -596,11 +683,29 @@ def _numpy(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
         arr = np.frombuffer(_raw_bytes(sexp), dtype=np.float64).copy()
     elif t == "character":
         arr = np.array(_atomic_values(sexp, info), dtype=object)
-    else:
-        arr = np.array(_atomic_values(sexp, info), dtype=complex)
+    else:   # complex: NumPy has no complex NA; NA becomes nan+nanj, as double NA becomes NaN
+        arr = np.array([complex(math.nan, math.nan) if v is None else v
+                        for v in _atomic_values(sexp, info)], dtype=complex)
     if info["dim"]:
         arr = arr.reshape(info["dim"], order="F")
     return arr
+
+
+# pandas' default datetime64[ns] covers only 1677-09-21 to 2262-04-11. R Dates and
+# POSIXct values outside it (e.g. year 1 placeholders in OMOP data) are kept exactly
+# at a coarser unit instead of overflowing. In-range values keep nanoseconds.
+def _datetime_unit(arr: Any, coarse: str) -> str:
+    import numpy as np
+    import pandas as pd
+    valid = arr[~np.isnat(arr)]
+    if not valid.size:
+        return "datetime64[ns]"
+    # Whole days strictly inside the ns range, converted up to the array's own unit
+    # (converting the ns bounds down, or mixing units, overflows silently in NumPy).
+    lo = np.datetime64("1677-09-22", "D").astype(arr.dtype)
+    hi = np.datetime64("2262-04-10", "D").astype(arr.dtype)
+    fits = bool(valid.min() >= lo) and bool(valid.max() < hi)
+    return "datetime64[ns]" if fits else f"datetime64[{coarse}]"
 
 
 def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
@@ -613,11 +718,20 @@ def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
         return pd.Categorical(_factor_labels(sexp, info), categories=info["levels"],
                               ordered="ordered" in classes)
     if "Date" in classes:
-        return pd.to_datetime(pd.Series(_date_values(sexp, info), dtype=object)).array
+        days = np.array([np.datetime64("NaT") if d is None else np.datetime64(d, "D")
+                         for d in _date_values(sexp, info)], dtype="datetime64[D]")
+        return pd.array(days.astype(_datetime_unit(days, "s")))
     if "POSIXct" in classes:
-        values = _posixct_values(sexp, info, rt)
         tz = _zone(info.get("tzone"), rt)
-        utc = pd.to_datetime([v.astimezone(_dt.timezone.utc) if v else None for v in values], utc=True)
+        ns = _posixct_ns(sexp, info["na"])    # exact to the nanosecond within datetime64[ns]
+        if ns is not None:
+            utc = pd.DatetimeIndex(ns).tz_localize("UTC")
+            return (utc.tz_convert(tz) if tz is not None else utc).array
+        values = _posixct_values(sexp, info, rt)   # outside 1677-2262: microseconds (documented)
+        us = np.array([np.datetime64("NaT") if v is None else
+                       np.datetime64(v.astimezone(_dt.timezone.utc).replace(tzinfo=None), "us")
+                       for v in values], dtype="datetime64[us]")
+        utc = pd.DatetimeIndex(us.astype(_datetime_unit(us, "us"))).tz_localize("UTC")
         return (utc.tz_convert(tz) if tz is not None else utc).array
     if info["data_frame"] or info["s4"] or t not in _ATOMIC + ("list",) or info["dim"]:
         raise ConversionError(f"cannot convert R {t} (class {classes}) column to pandas")
@@ -650,6 +764,14 @@ def _pandas(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
 
 
 def to_python(obj: RObject, converter: Optional[str] = None) -> Any:
+    """Explicit conversion of a preserved R object (see :func:`_to_python`).
+
+    Runs under the R lock: conversion reads R-owned memory."""
+    with obj._runtime.session():
+        return _to_python(obj, converter)
+
+
+def _to_python(obj: RObject, converter: Optional[str] = None) -> Any:
     """Explicit conversion of a preserved R object.
 
     ``native`` (default): Python scalars/lists/dicts; NA -> None, NaN -> nan,
@@ -669,5 +791,8 @@ def to_python(obj: RObject, converter: Optional[str] = None) -> Any:
         if sexp is rt.ri.NULL:
             return None
         info = inspect(sexp, rt)
+        if "tbl_lazy" in (info.get("classes") or ()):
+            raise ConversionError("lazy database tables are not collected implicitly; collect "
+                                  "explicitly in R (e.g. dplyr::collect) and convert the result")
         return _numpy(sexp, info, rt) if mode == "numpy" else _pandas(sexp, info, rt)
     raise ValueError("converter must be None, 'native', 'numpy' or 'pandas'")

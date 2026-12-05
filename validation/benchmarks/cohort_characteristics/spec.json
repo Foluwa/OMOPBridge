@@ -1,0 +1,173 @@
+{
+  "name": "cohort_characteristics",
+  "description": "CohortCharacteristics on GiBleed (DuckDB): two concept cohorts (GI bleed, osteoarthritis); cohort counts and attrition, demographic and clinical characteristics stratified by sex with age groups, table and cohort intersections, cohort overlap and timing, and large-scale characteristics.",
+  "packages": [
+    "CohortCharacteristics",
+    "PatientProfiles",
+    "CDMConnector",
+    "omock",
+    "omopgenerics",
+    "duckdb"
+  ],
+  "functions": [
+    "CohortCharacteristics::summariseCohortCount",
+    "CohortCharacteristics::summariseCohortAttrition",
+    "CohortCharacteristics::summariseCharacteristics",
+    "CohortCharacteristics::summariseCohortOverlap",
+    "CohortCharacteristics::summariseCohortTiming",
+    "CohortCharacteristics::summariseLargeScaleCharacteristics",
+    "PatientProfiles::addSex",
+    "CDMConnector::generateConceptCohortSet"
+  ],
+  "untested": [
+    "table*/plot* functions (presentation; ggplot/gt output is Phase 6)",
+    "summariseCohortCodeUse",
+    "benchmarkCohortCharacteristics",
+    "mockCohortCharacteristics",
+    "summariseCharacteristics options: conceptIntersect*, otherVariables, estimates overrides"
+  ],
+  "dataset": "GiBleed",
+  "backend": "duckdb (in-memory copy created by omock::mockCdmFromDataset)",
+  "parameters": {
+    "concepts": {
+      "gi_bleed": 192671,
+      "osteoarthritis": 80180
+    },
+    "age_group": {
+      "0 to 64": [
+        0,
+        64
+      ],
+      "65 or above": [
+        65,
+        150
+      ]
+    },
+    "visit_window": [
+      -365,
+      -1
+    ],
+    "lsc_windows": [
+      [
+        -365,
+        -1
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        365
+      ]
+    ],
+    "input_tables": [
+      "person",
+      "observation_period",
+      "condition_occurrence",
+      "drug_exposure",
+      "visit_occurrence"
+    ]
+  },
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"
+  },
+  "results": {
+    "input_person": {
+      "ordered": false
+    },
+    "input_observation_period": {
+      "ordered": false
+    },
+    "input_condition_occurrence": {
+      "ordered": false
+    },
+    "input_drug_exposure": {
+      "ordered": false
+    },
+    "input_visit_occurrence": {
+      "ordered": false
+    },
+    "cohort_members": {
+      "ordered": false
+    },
+    "cohort_count": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "cohort_attrition": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "characteristics": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "overlap": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "timing": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "large_scale": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    }
+  },
+  "reference_repeats": 2,
+  "numeric_text_note": "Kernel densities and standard deviations differ in the last digits between two native R runs (measured 2026-12-04: max relative difference 4.4e-14; DuckDB parallel aggregation and collected row order change floating-point summation order). These numeric estimates are stored as text in estimate_value, so they are compared as numbers under the default tolerance. Integer counts, dates and labels remain exact text."
+}

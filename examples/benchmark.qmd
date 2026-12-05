@@ -1,0 +1,319 @@
+---
+title: "OMOPBridge — Native R and Python side by side"
+subtitle: "Exploratory demonstration on the GiBleed OMOP CDM"
+date: today
+engine: knitr
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: show
+    code-tools: true
+    theme: cosmo
+    embed-resources: true
+    number-sections: true
+execute:
+  echo: true
+  warning: true
+  message: false
+---
+
+::: {.callout-important}
+## Exploratory demonstration, not formal evidence
+
+Native R and OMOPBridge run here **in the same process**, through reticulate, so this
+document is for showing and reading the two workflows side by side. Its checks are
+illustrative.
+
+**Formal scientific equivalence** comes from the validation framework
+(`validation/`, ADR 0009). There, native R and OMOPBridge run in **separate fresh
+processes**, each with its own database, and every result is compared with documented
+tolerances. Those results are in
+[`validation-report.qmd`](validation-report.qmd). Formal **performance** benchmarks
+are Phase 5E. The timings below are illustrative only.
+:::
+
+## What this shows
+
+OMOPBridge is a Python interface to the R and OMOP ecosystem, not a reimplementation of
+it. Each section below runs the **same** analysis twice: once in native R, and once
+from Python through OMOPBridge. The same R functions run underneath both, so the
+results should be identical.
+
+## Setup
+
+The Python interpreter is the project's `.venv` by default. Set `OMOPBRIDGE_PYTHON` to
+use another one.
+
+```{r setup}
+# rpy2 picks its CFFI mode itself; set RPY2_CFFI_MODE in your environment only if needed
+root <- normalizePath(file.path(knitr::current_input(dir = TRUE), "..", ".."), mustWork = FALSE)
+if (!dir.exists(file.path(root, "omopbridge"))) root <- normalizePath("..")
+python <- Sys.getenv("OMOPBRIDGE_PYTHON", file.path(root, ".venv", "bin", "python"))
+
+library(reticulate)
+use_python(python, required = TRUE)
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(knitr)
+})
+
+# Compare two data frames regardless of row order; dates compared as text.
+sort_all <- function(df) {
+  df <- as.data.frame(df)
+  for (n in names(df)) if (inherits(df[[n]], c("Date", "POSIXct"))) df[[n]] <- as.character(as.Date(df[[n]]))
+  df <- df[do.call(order, unname(as.list(df))), , drop = FALSE]
+  rownames(df) <- NULL
+  df
+}
+same <- function(a, b) isTRUE(all.equal(sort_all(a), sort_all(b), check.attributes = FALSE))
+checks <- list()
+```
+
+```{python}
+import time
+import pandas as pd
+from importlib.metadata import version
+from omopbridge import import_package, r
+
+omock, base, dplyr, og = (import_package(p) for p in ("omock", "base", "dplyr", "omopgenerics"))
+python_versions = {"Python": __import__("platform").python_version(),
+                   "OMOPBridge": version("omopbridge"), "rpy2": version("rpy2"), "pandas": pd.__version__}
+```
+
+```{r versions}
+kable(data.frame(
+  Component = c("R", names(py$python_versions), "omock", "CDMConnector", "IncidencePrevalence"),
+  Version = c(R.version$version.string, unlist(py$python_versions),
+              as.character(packageVersion("omock")), as.character(packageVersion("CDMConnector")),
+              as.character(packageVersion("IncidencePrevalence")))),
+  caption = "Software environment")
+```
+
+## Loading GiBleed
+
+::: {.panel-tabset}
+### Native R
+
+```{r}
+r_cdm <- omock::mockCdmFromDataset(datasetName = "GiBleed", source = "local")
+r_cdm
+```
+
+### Python (OMOPBridge)
+
+```{python}
+py_cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="local")
+py_cdm_classes = list(py_cdm.classes)
+print(py_cdm)
+```
+:::
+
+```{r}
+checks$cdm_class <- identical(class(r_cdm), unlist(py$py_cdm_classes))
+kable(data.frame(Side = c("Native R", "OMOPBridge"),
+                 Classes = c(toString(class(r_cdm)), toString(unlist(py$py_cdm_classes)))),
+      caption = "The CDM object keeps its R classes")
+```
+
+## Table contents
+
+Each side counts every table, and the counts are compared.
+
+::: {.panel-tabset}
+### Native R
+
+```{r}
+r_counts <- data.frame(table = names(r_cdm),
+                       rows = vapply(names(r_cdm), function(t) nrow(r_cdm[[t]]), 0L), row.names = NULL)
+```
+
+### Python (OMOPBridge)
+
+```{python}
+py_counts = pd.DataFrame({"table": list(base.names(py_cdm)),
+                          "rows": [int(base.nrow(py_cdm[t])) for t in base.names(py_cdm)]})
+```
+:::
+
+```{r}
+counts <- merge(r_counts, py$py_counts, by = "table", suffixes = c("_R", "_OMOPBridge"))
+checks$table_counts <- nrow(counts) == nrow(r_counts) && all(counts$rows_R == counts$rows_OMOPBridge)
+kable(counts[counts$rows_R > 0, ], row.names = FALSE, format.args = list(big.mark = ","),
+      caption = "Rows per non-empty table")
+```
+
+### Patient identity
+
+The same counts don't prove that the same patients are present. Here we compare the
+complete sets of patient IDs, and the whole person table converted through pandas.
+
+```{python}
+person_df = py_cdm["person"].to_pandas()
+```
+
+```{r}
+r_person <- as.data.frame(r_cdm$person)
+py_person <- py$person_df
+checks$person_ids <- identical(sort(r_person$person_id), sort(as.integer(py_person$person_id)))
+checks$person_table <- same(r_person[, c("person_id", "gender_concept_id", "year_of_birth")],
+                            py_person[, c("person_id", "gender_concept_id", "year_of_birth")])
+kable(data.frame(Check = c("Patient identifiers", "person_id, gender, year of birth"),
+                 Persons = c(nrow(r_person), nrow(py_person)),
+                 Identical = c(checks$person_ids, checks$person_table)))
+```
+
+## Database workflow (DuckDB)
+
+Each side builds its **own** DuckDB database from GiBleed and runs the same steps:
+
+1. a lazy query (filter, derive a column, count);
+2. a concept cohort;
+3. the cohort's counts and attrition.
+
+Only the reduced results are collected. Row order is undefined in the database, so
+rows are compared after sorting.
+
+::: {.panel-tabset}
+### Native R
+
+```{r}
+r_con <- DBI::dbConnect(duckdb::duckdb(), dbdir = tempfile(fileext = ".duckdb"))
+DBI::dbExecute(r_con, "CREATE SCHEMA results")
+invisible(CDMConnector::copyCdmTo(r_con, r_cdm, schema = "main"))
+r_db <- CDMConnector::cdmFromCon(r_con, cdmSchema = "main", writeSchema = "results", cdmName = "GiBleed")
+r_query <- r_db$person |>
+  filter(year_of_birth >= 1950) |>
+  mutate(decade = floor(year_of_birth / 10) * 10) |>
+  count(gender_concept_id, decade, name = "n")
+r_demo <- collect(r_query)
+r_db <- CDMConnector::generateConceptCohortSet(
+  r_db, conceptSet = list(gi_bleed = 192671L, celecoxib = 1118084L), name = "gi")
+r_members <- collect(r_db$gi)
+r_attrition <- omopgenerics::attrition(r_db$gi)
+cat(as.character(dbplyr::sql_render(r_query)))
+```
+
+### Python (OMOPBridge)
+
+```{python}
+import os, tempfile
+DBI, duckdb, cc, dbplyr = (import_package(p) for p in ("DBI", "duckdb", "CDMConnector", "dbplyr"))
+py_con = DBI.dbConnect(duckdb.duckdb(), dbdir=os.path.join(tempfile.mkdtemp(), "bridge.duckdb"))
+DBI.dbExecute(py_con, "CREATE SCHEMA results")
+cc.copyCdmTo(py_con, py_cdm, schema="main")
+py_db = cc.cdmFromCon(py_con, cdmSchema="main", writeSchema="results", cdmName="GiBleed")
+py_query = dplyr.count(
+    dplyr.mutate(dplyr.filter(py_db["person"], r.expr("year_of_birth >= 1950")),
+                 decade=r.expr("floor(year_of_birth / 10) * 10")),
+    r.expr("gender_concept_id"), r.expr("decade"), name="n")
+py_lazy = py_query.is_lazy_table
+py_demo = dplyr.collect(py_query).to_pandas()
+py_db = cc.generateConceptCohortSet(py_db, conceptSet={"gi_bleed": 192671, "celecoxib": 1118084}, name="gi")
+py_members = dplyr.collect(py_db["gi"]).to_pandas()
+py_attrition = og.attrition(py_db["gi"]).to_pandas()
+py_sql = base.as_character(dbplyr.sql_render(py_query))
+print(py_sql)
+```
+:::
+
+```{r}
+checks$db_query <- same(r_demo, py$py_demo)
+checks$db_sql <- identical(as.character(dbplyr::sql_render(r_query)), py$py_sql)
+checks$db_cohort <- same(r_members, py$py_members)
+checks$db_attrition <- same(r_attrition, py$py_attrition)
+kable(data.frame(
+  Check = c("Lazy query result", "Generated SQL", "Cohort membership and dates", "Cohort attrition",
+            "Query stayed lazy until collect"),
+  `Native R` = c(nrow(r_demo), "-", nrow(r_members), nrow(r_attrition), "-"),
+  OMOPBridge = c(nrow(py$py_demo), "-", nrow(py$py_members), nrow(py$py_attrition), "-"),
+  Identical = c(checks$db_query, checks$db_sql, checks$db_cohort, checks$db_attrition, py$py_lazy),
+  check.names = FALSE), caption = "DuckDB workflow")
+DBI::dbDisconnect(r_con, shutdown = TRUE)
+invisible(py_run_string("DBI.dbDisconnect(py_con, shutdown=True)"))
+```
+
+## Analytical workflow: incidence and prevalence
+
+Both sides run a full IncidencePrevalence analysis on the package's seeded synthetic
+CDM: denominators, then incidence and point prevalence. The `estimate_value` column is
+text in the OMOP results format, so the comparison is exact.
+
+::: {.panel-tabset}
+### Native R
+
+```{r}
+library(IncidencePrevalence)
+r_ip <- mockIncidencePrevalence(sampleSize = 10000, outPre = 0.3, seed = 42)
+r_ip <- generateDenominatorCohortSet(
+  r_ip, name = "denominator", cohortDateRange = as.Date(c("2008-01-01", "2018-12-31")),
+  ageGroup = list(c(0, 64), c(65, 150)), sex = c("Male", "Female", "Both"), daysPriorObservation = 180)
+r_incidence <- estimateIncidence(r_ip, "denominator", "outcome", interval = "years", repeatedEvents = FALSE)
+r_prevalence <- estimatePointPrevalence(r_ip, "denominator", "outcome", interval = "years")
+```
+
+### Python (OMOPBridge)
+
+```{python}
+ip = import_package("IncidencePrevalence")
+py_ip = ip.mockIncidencePrevalence(sampleSize=10000, outPre=0.3, seed=42)
+py_ip = ip.generateDenominatorCohortSet(
+    py_ip, name="denominator", cohortDateRange=base.as_date(["2008-01-01", "2018-12-31"]),
+    ageGroup=[[0.0, 64.0], [65.0, 150.0]], sex=["Male", "Female", "Both"], daysPriorObservation=180.0)
+py_incidence = ip.estimateIncidence(py_ip, "denominator", "outcome", interval="years", repeatedEvents=False)
+py_prevalence = ip.estimatePointPrevalence(py_ip, "denominator", "outcome", interval="years")
+py_incidence_df, py_prevalence_df = py_incidence.to_pandas(), py_prevalence.to_pandas()
+```
+:::
+
+```{r}
+keep <- c("group_level", "strata_level", "variable_name", "estimate_name", "additional_level", "estimate_value")
+checks$incidence <- same(as.data.frame(r_incidence)[, keep], py$py_incidence_df[, keep])
+checks$prevalence <- same(as.data.frame(r_prevalence)[, keep], py$py_prevalence_df[, keep])
+kable(data.frame(Analysis = c("Incidence", "Point prevalence"),
+                 `Estimates (R)` = c(nrow(r_incidence), nrow(r_prevalence)),
+                 `Estimates (OMOPBridge)` = c(nrow(py$py_incidence_df), nrow(py$py_prevalence_df)),
+                 Identical = c(checks$incidence, checks$prevalence), check.names = FALSE))
+plotIncidence(r_incidence, facet = c("denominator_age_group", "denominator_sex"))
+```
+
+The plot above is drawn by native R. Notebook `05_epidemiological_analysis.ipynb`
+shows the same plot produced from Python.
+
+## Timing (illustrative)
+
+Both sides call the same R code in the same process, so any difference is OMOPBridge's
+call and conversion overhead. These are five warm runs with alternating order: a
+sketch, not a benchmark.
+
+```{python}
+def py_load():
+    t = time.perf_counter(); omock.mockCdmFromDataset(datasetName="GiBleed", source="local")
+    return time.perf_counter() - t
+```
+
+```{r}
+r_load <- function() unname(system.time(omock::mockCdmFromDataset(datasetName = "GiBleed", source = "local"))["elapsed"])
+invisible(r_load()); invisible(py$py_load())
+times <- t(vapply(1:5, function(i) if (i %% 2) c(r_load(), py$py_load()) else rev(c(py$py_load(), r_load())), numeric(2)))
+kable(data.frame(Side = c("Native R", "OMOPBridge"), `Median seconds` = apply(times, 2, median),
+                 `Min` = apply(times, 2, min), `Max` = apply(times, 2, max), check.names = FALSE),
+      digits = 3, caption = "Loading GiBleed in memory (5 warm runs)")
+```
+
+## Summary
+
+```{r}
+kable(data.frame(Check = names(checks), Identical = unlist(checks)), row.names = FALSE,
+      caption = "Exploratory side-by-side checks in this document")
+```
+
+All checks above are **exploratory**. For the formal comparison of nine OMOP packages,
+run in independent processes with documented tolerances and with the results that
+are not validated listed, see [`validation-report.qmd`](validation-report.qmd).
+
+## Session information
+
+```{r}
+sessionInfo()
+```

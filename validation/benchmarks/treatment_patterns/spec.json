@@ -1,0 +1,153 @@
+{
+  "name": "treatment_patterns",
+  "description": "TreatmentPatterns on GiBleed (DuckDB), following the package vignette's analysis settings: target cohort viral sinusitis, event cohorts for six drug ingredients (acetaminophen, amoxicillin, aspirin, clavulanate, doxylamine, penicillin V). Patient-level treatment histories (eras, combinations, sequences) and exported pathways, event durations, demographic counts and attrition after minimum cell count suppression.",
+  "packages": [
+    "TreatmentPatterns",
+    "CodelistGenerator",
+    "CDMConnector",
+    "omopgenerics",
+    "omock",
+    "Andromeda",
+    "duckdb"
+  ],
+  "functions": [
+    "TreatmentPatterns::computePathways",
+    "TreatmentPatterns::export",
+    "CodelistGenerator::getDrugIngredientCodes",
+    "CDMConnector::generateConceptCohortSet",
+    "omopgenerics::bind"
+  ],
+  "untested": [
+    "executeTreatmentPatterns",
+    "exportPatientLevel",
+    "createSankeyDiagram / createSunburstPlot / ggSunburst / plotEventDuration (htmlwidgets and ggplot; Phase 6)",
+    "splitEventCohorts / splitTime, exit cohorts (GiBleed has no death records)",
+    "DatabaseConnector backend",
+    "the vignette's JSON cohort definitions: CirceR (Java) is not installed and installing it is out of scope; concept-set cohorts with the same concepts are used instead"
+  ],
+  "dataset": "GiBleed",
+  "backend": "duckdb (in-memory copy created by omock::mockCdmFromDataset); Andromeda (SQLite) for intermediate results",
+  "parameters": {
+    "event_ingredients": [
+      "acetaminophen",
+      "amoxicillin",
+      "aspirin",
+      "clavulanate",
+      "doxylamine",
+      "penicillin V"
+    ],
+    "target_concept": 40481087,
+    "min_cell_count": 5,
+    "analysis": {
+      "minEraDuration": 7,
+      "filterTreatments": "All",
+      "eraCollapseSize": 3,
+      "combinationWindow": 7,
+      "minPostCombinationDuration": 7,
+      "maxPathLength": 10,
+      "concatTargets": false
+    },
+    "exported": [
+      "treatment_pathways",
+      "summary_event_duration",
+      "counts_age",
+      "counts_sex",
+      "counts_year",
+      "attrition",
+      "analyses",
+      "arguments"
+    ],
+    "input_tables": [
+      "person",
+      "observation_period",
+      "drug_exposure",
+      "condition_occurrence",
+      "concept_ancestor"
+    ],
+    "duckdb_threads": 1
+  },
+  "reference_repeats": 2,
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"
+  },
+  "results": {
+    "input_person": {
+      "ordered": false
+    },
+    "input_observation_period": {
+      "ordered": false
+    },
+    "input_drug_exposure": {
+      "ordered": false
+    },
+    "input_condition_occurrence": {
+      "ordered": false
+    },
+    "input_concept_ancestor": {
+      "ordered": false
+    },
+    "cohort_table": {
+      "ordered": false
+    },
+    "treatment_history": {
+      "ordered": false,
+      "exclude_columns": {
+        "personId": "surrogate key TreatmentPatterns assigns from database row order; two native R runs assign different personId values to the same events (observed 2026-12-04, single-threaded DuckDB), so it is not a reproducible output. All other columns, including sex and dates, are compared as a multiset.",
+        "sortOrder": "row-order tie-breaker defined by TreatmentPatterns (selectRowsCombinationWindow) as eventStartDate + eventEndDate * row_number()/n() * 1e-6; two native R runs differ in 549 rows (2026-12-04). Event dates, durations and cohorts are compared exactly."
+      }
+    },
+    "treatment_history_final": {
+      "ordered": false,
+      "exclude_columns": {
+        "personId": "surrogate key TreatmentPatterns assigns from database row order; two native R runs assign different personId values to the same events (observed 2026-12-04, single-threaded DuckDB), so it is not a reproducible output. All other columns, including sex and dates, are compared as a multiset.",
+        "sortOrder": "row-order tie-breaker defined by TreatmentPatterns (selectRowsCombinationWindow) as eventStartDate + eventEndDate * row_number()/n() * 1e-6; two native R runs differ in 549 rows (2026-12-04). Event dates, durations and cohorts are compared exactly."
+      }
+    },
+    "treatment_pathways": {
+      "ordered": false
+    },
+    "summary_event_duration": {
+      "ordered": false
+    },
+    "counts_age": {
+      "ordered": false
+    },
+    "counts_sex": {
+      "ordered": false
+    },
+    "counts_year": {
+      "ordered": false
+    },
+    "attrition": {
+      "ordered": false,
+      "exclude_columns": {
+        "time_stamp": "wall-clock time at which each attrition step ran; differs between any two executions"
+      }
+    },
+    "treatmentHistory_by_subject": {
+      "ordered": false
+    },
+    "treatmentHistory_sequences": {
+      "ordered": false
+    },
+    "treatmentHistoryFinal_by_subject": {
+      "ordered": false
+    },
+    "treatmentHistoryFinal_sequences": {
+      "ordered": false
+    },
+    "person_map_check": {
+      "ordered": true
+    }
+  },
+  "runtime_note": "DuckDB runs single-threaded on both sides (SET threads TO 1). With parallel execution, row order varies between native R runs and TreatmentPatterns derives surrogate personId values and per-person age rows from that order (observed 2026-12-04: 34,042 treatment_history differences between two native R runs).",
+  "canonical_representation": "treatment_history(_final) are also recorded keyed by the CDM subject_id (subject_id_origin from targetCohorts) instead of the surrogate personId, without sortOrder; *_sequences give each subject's chronological event sequence (by eventSeq). These are compared with no column exclusions. person_map_check shows the personId -> subject mapping is one-to-one.",
+  "native_nondeterminism": {
+    "counts_age": "Investigated 2026-12-04 with five independent native R runs (same params, single-threaded DuckDB): counts_age differed in every pair (62-69 row differences vs run 1; 86-90 rows; total n 2616-2626), while every other result, including treatmentHistoryFinal_by_subject with age and indexYear, was identical. Cause (TreatmentPatterns 3.1.2 countAge): group_by(personId) %>% slice(which.min(indexYear)) keeps the first row among ties; 2,555 of 2,655 persons have several rows in their minimum indexYear with different ages, and the row order after collect() is not deterministic. countSex/countYear use the same rule but their value is constant within the tie, so they are stable.",
+    "personId, sortOrder": "surrogate key and row-order tie-breaker; see exclude_columns and the *_by_subject / *_sequences results"
+  }
+}

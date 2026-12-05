@@ -14,9 +14,35 @@ from .exceptions import (InvalidHandleError, PackageInstallError, PackageLoadErr
                          RuntimeSelectionError, RuntimeStateError, RuntimeUnavailableError,
                          VersionConflictError, RWarning)
 
-# Embedded R is single-threaded: every interaction goes through this lock.
+# _LOCK only serialises creation of the runtime. Once R is running, every interaction with
+# R (calls, conversion, reads of R-owned memory, construction of R vectors) happens inside
+# Runtime.session(), which holds Runtime.lock: rpy2's own process-wide re-entrant lock
+# (rpy2.rinterface_lib.openrlib.rlock), so OMOPBridge and rpy2's internally locked
+# operations share one lock and cannot deadlock on lock ordering. Threading model: see
+# Runtime docstring.
 _LOCK = threading.RLock()
 _RUNTIME: Optional["Runtime"] = None
+_TLS = threading.local()   # per-thread session depth (nested sessions are cheap)
+_FORKED_CHILD = False      # set in a forked child (see _no_r_release_in_forked_child)
+
+
+def _no_r_release_in_forked_child() -> None:
+    """os.register_at_fork(after_in_child=...): a forked child must never release R objects
+    it inherited from the parent. RObject defers its own handles there, but rpy2's object
+    finalisers would still call R_ReleaseObject during the child's garbage collection or
+    interpreter shutdown; replace rpy2's release function with a no-op in the child only.
+    (The child cannot use R anyway: every session raises RuntimeStateError, including a
+    nested one entered from a session that was active when the process forked.)"""
+    global _FORKED_CHILD
+    _FORKED_CHILD = True
+    try:
+        from rpy2.rinterface_lib import _rinterface_capi as capi
+
+        def _omopbridge_no_release_in_forked_child(cdata: Any) -> None:
+            return None
+        capi._release = _omopbridge_no_release_in_forked_child
+    except Exception:   # rpy2 internals changed: nothing safer is possible in a child
+        pass
 
 _PACKAGE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$")
 
@@ -281,7 +307,21 @@ class Runtime:
     """The embedded R runtime used by this Python process.
 
     There is exactly one embedded R per process; obtain it with :func:`configure`.
-    Calls are serialised with a process-wide lock. Do not fork after initialisation.
+
+    **Threading model.** R is single-threaded and rpy2 is not thread-safe.
+    OMOPBridge serialises every R interaction made through its API (function calls,
+    result conversion, object inspection, element access, vector construction) with
+    one re-entrant process-wide lock, shared with rpy2. Using OMOPBridge from several
+    threads is therefore *serialised*, not parallel. One upstream limitation remains:
+    rpy2 releases an R object (``R_ReleaseObject``) when Python drops its last reference,
+    on whatever thread that happens, without a lock. OMOPBridge defers the release of
+    objects it hands out (``RObject``) to a point where the lock is held, but rpy2
+    objects you obtain through the ``.rpy2`` escape hatch are not covered. For parallel R
+    work, use separate processes (multiprocessing with the 'spawn' start method).
+
+    **Fork safety.** Do not fork after R has started. In a forked child, every R
+    interaction through this runtime raises :class:`RuntimeStateError`, and inherited
+    handles are never released from the child.
     """
 
     def __init__(self, r_home: Optional[str] = None) -> None:
@@ -307,11 +347,19 @@ class Runtime:
                 "OMOPBridge requires R and rpy2. Install R (https://cran.r-project.org), "
                 "then `python -m pip install rpy2`. If R is installed but not found, "
                 "set R_HOME. Underlying error: " + str(exc)) from exc
+        from rpy2.rinterface_lib import openrlib
         self.ri, self.ro = ri, ro
+        self.lock = openrlib.rlock            # rpy2's process-wide re-entrant R lock (see _LOCK)
+        self._pending: List[Any] = []         # R handles released later, under the lock
+        if hasattr(os, "register_at_fork") and not getattr(Runtime, "_fork_hook", False):
+            os.register_at_fork(after_in_child=_no_r_release_in_forked_child)
+            Runtime._fork_hook = True
         self.conversion = conversion
         self.converter = default_converter
         self.RRuntimeError = RRuntimeError
         self.pid = os.getpid()
+        self.console = None
+        self.set_console(os.environ.get("OMOPBRIDGE_R_CONSOLE", "stream"))
         with self.session():
             self._h = ro.r(_HELPERS)
         self._helpers: Dict[str, Any] = {}
@@ -321,6 +369,44 @@ class Runtime:
         self.environment: Any = None
         if r_home and self.r_home != os.path.realpath(r_home):
             raise RuntimeStateError(f"requested R at {r_home} but rpy2 loaded R at {self.r_home}")
+
+    def set_console(self, mode: str = "stream") -> None:
+        """Choose how R's console output reaches Python.
+
+        R writes messages, progress and warnings that are printed rather than raised
+        to its error stream in small chunks. rpy2's default logs each chunk as a
+        Python ``logging`` warning prefixed with ``R callback write-console:``, which
+        fragments normal progress messages.
+
+        * ``"stream"`` (default): R's output goes to ``sys.stdout`` and its error
+          stream goes to ``sys.stderr``, verbatim. In Jupyter these are the cell's
+          output and stderr areas.
+        * ``"rpy2"``: rpy2's default handlers (the ``logging`` behaviour above).
+
+        Nothing is suppressed. Warnings and errors raised by calls are still turned
+        into :class:`RWarning` and :class:`RExecutionError`. The environment
+        variable ``OMOPBRIDGE_R_CONSOLE`` sets the initial mode.
+        """
+        import sys
+        from rpy2.rinterface_lib import callbacks
+        if not hasattr(callbacks, "_omopbridge_defaults"):
+            callbacks._omopbridge_defaults = (callbacks.consolewrite_print,
+                                              callbacks.consolewrite_warnerror)
+        if mode == "stream":
+            def _out(s: str) -> None:
+                sys.stdout.write(s)
+                sys.stdout.flush()
+
+            def _err(s: str) -> None:
+                sys.stderr.write(s)
+                sys.stderr.flush()
+            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = _out, _err
+        elif mode == "rpy2":
+            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = \
+                callbacks._omopbridge_defaults
+        else:
+            raise ValueError(f"console mode must be 'stream' or 'rpy2', not {mode!r}")
+        self.console = mode
 
     def use_environment(self, environment: Any) -> None:
         """Put an Environment's library first on R's library path (isolated: only it
@@ -332,32 +418,96 @@ class Runtime:
                 f"already runs R at {self.r_home}. Embedded R cannot be switched; use a "
                 "separate Python process for this environment.")
         lib = str(environment.library)
-        current = _as_list(plain(self.run("set_lib_paths", self.ro.StrVector([lib])), self)) \
+        current = _as_list(plain(self.run("set_lib_paths", self.strs([lib])), self)) \
             if environment.isolated else None
         if not environment.isolated:
             paths = [lib] + [p for p in _as_list(plain(self.run("session"), self)["lib_paths"])
                              if p != lib]
-            current = _as_list(plain(self.run("set_lib_paths", self.ro.StrVector(paths)), self))
+            current = _as_list(plain(self.run("set_lib_paths", self.strs(paths)), self))
         self.environment = environment
         self.lib_paths = current
 
     def package_status(self, name: str, lib_loc: Optional[Sequence[str]]) -> Dict[str, Any]:
         """Where a package is installed (in search order) and whether/which version is loaded."""
-        lib = self.ri.NULL if lib_loc is None else self.ro.StrVector(list(lib_loc))
-        st = plain(self.run("package_status", self.ro.StrVector([name]), lib), self)
+        lib = self.ri.NULL if lib_loc is None else self.strs(list(lib_loc))
+        st = plain(self.run("package_status", self.strs([name]), lib), self)
         st["libs"], st["versions"] = _as_list(st["libs"]), _as_list(st["versions"])
         return st
 
     # -- execution primitives -------------------------------------------------
     @contextmanager
     def session(self) -> Iterator["Runtime"]:
-        """Serialise access to R and use rpy2's neutral (non-pandas) converter."""
+        """Hold the R lock and rpy2's neutral (non-pandas) converter.
+
+        Re-entrant: a nested session on the same thread only counts depth, so wrapping
+        every R-touching entry point costs almost nothing. The outermost session checks
+        for a forked process, takes the lock, activates the converter and releases any
+        handles whose release was deferred (see RObject.__del__)."""
+        if _FORKED_CHILD:                          # forked inside or outside a session
+            raise RuntimeStateError(
+                "The embedded R runtime was initialised in another process (fork). "
+                "Use a fresh process (multiprocessing 'spawn') for parallel R work.")
+        depth = getattr(_TLS, "depth", 0)
+        if depth:                                  # this thread already holds the lock
+            _TLS.depth = depth + 1
+            try:
+                yield self
+            finally:
+                _TLS.depth = depth
+            return
         if os.getpid() != self.pid:
             raise RuntimeStateError(
                 "The embedded R runtime was initialised in another process (fork). "
                 "Use a fresh process (multiprocessing 'spawn') for parallel R work.")
-        with _LOCK, self.conversion.localconverter(self.converter):
-            yield self
+        with self.lock, self.conversion.localconverter(self.converter):
+            _TLS.depth = 1
+            try:
+                self._drain_pending()              # releases deferred while another thread held the lock
+                yield self
+            finally:
+                try:
+                    self._drain_pending()          # ... and those deferred during this session, on any exit
+                finally:
+                    _TLS.depth = 0
+        self._release_late_deferrals()
+
+    def _release_late_deferrals(self) -> None:
+        """Release handles deferred after the exit drain but before the lock was released.
+        Called without the lock. If the lock is busy, its holder drains when its own
+        outermost session exits (RObject.__del__ also retries after queueing), so a handle
+        only stays queued while a non-OMOPBridge rpy2 call holds the lock."""
+        while self._pending and self.lock.acquire(blocking=False):
+            try:
+                self._drain_pending()
+            finally:
+                self.lock.release()
+
+    def _drain_pending(self) -> None:
+        """Release deferred handles. Called only with the lock held. Other threads may append
+        concurrently (RObject.__del__ when it cannot take the lock): list.pop()/append() are
+        atomic in CPython, so each appended handle is either released here or stays queued for
+        the next drain; the list object is never replaced, so no append can be lost. A release
+        failure never masks the caller's exception."""
+        pending = self._pending
+        while pending:
+            try:
+                handle = pending.pop()
+            except IndexError:
+                break
+            try:
+                del handle                         # last reference: rpy2 releases it, under the lock
+            except Exception:
+                pass
+
+    def strs(self, values: Sequence[Any]) -> Any:
+        """An R character vector built under the R lock (helper arguments)."""
+        with self.session():
+            return self.ro.StrVector(list(values))
+
+    def ints(self, values: Sequence[int]) -> Any:
+        """An R integer vector built under the R lock (helper arguments)."""
+        with self.session():
+            return self.ro.IntVector(list(values))
 
     def helper(self, name: str):
         fn = self._helpers.get(name)
@@ -492,8 +642,8 @@ class Runtime:
                 search = paths if paths is not None else _as_list(plain(self.run("session"), self)["lib_paths"])
                 if not search or os.path.realpath(search[0]) != target:
                     paths = [target] + [p for p in search if os.path.realpath(p) != target]
-        lib = None if paths is None else self.ro.StrVector(paths)
-        res = plain(self.run("load_namespace", self.ro.StrVector([name]), lib or self.ri.NULL))
+        lib = None if paths is None else self.strs(paths)
+        res = plain(self.run("load_namespace", self.strs([name]), lib or self.ri.NULL))
         if not res["ok"]:
             if not res["installed"]:
                 where = " in " + ", ".join(lib) if lib is not None else ""
@@ -689,20 +839,21 @@ class R:
         """An R formula (environment: R global environment)."""
         from .objects import RObject
         rt = configure()
-        return RObject(rt.run("formula", rt.ro.StrVector([text])), rt)
+        return RObject(rt.run("formula", rt.strs([text])), rt)
 
     def expr(self, text: str):
         """An unevaluated R expression spliced into a call (for non-standard/tidy
         evaluation), e.g. ``dplyr.filter(df, r.expr('x > 1'))``."""
         from .objects import RObject
         rt = configure()
-        return RObject(rt.run("parse1", rt.ro.StrVector([text])), rt, expression=True)
+        return RObject(rt.run("parse1", rt.strs([text])), rt, expression=True)
 
     def eval(self, text: str, *, convert: str = "auto"):
         """Evaluate trusted R code in the global environment."""
         from .package import _convert_result
         rt = configure()
-        return _convert_result(rt.run("eval_text", rt.ro.StrVector([text])), rt, convert)
+        with rt.session():   # conversion reads R memory: keep it under the lock
+            return _convert_result(rt.run("eval_text", rt.strs([text])), rt, convert)
 
 
 r = R()

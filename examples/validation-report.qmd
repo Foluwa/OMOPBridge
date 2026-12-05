@@ -1,0 +1,380 @@
+---
+title: "OMOPBridge — Scientific Equivalence Validation Report"
+subtitle: "Native R (reference) versus OMOPBridge, executed in independent processes"
+date: today
+engine: knitr
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    theme: cosmo
+    embed-resources: true
+    number-sections: true
+execute:
+  echo: false
+  warning: true
+  message: false
+---
+
+```{r setup}
+library(jsonlite)
+library(knitr)
+root <- Sys.getenv("OMOPBRIDGE_ROOT", normalizePath(file.path(dirname(knitr::current_input(dir = TRUE)), "..")))
+results_dir <- Sys.getenv("OMOPBRIDGE_VALIDATION_DIR", file.path(root, "validation-results"))
+latest <- list.files(results_dir, pattern = "^latest\\.json$", recursive = TRUE, full.names = TRUE)
+latest <- latest[basename(dirname(latest)) != "performance"]   # Phase 5E results are read separately below
+reports <- lapply(latest, function(f) fromJSON(fromJSON(f)$report, simplifyVector = TRUE))
+names(reports) <- vapply(reports, `[[`, "", "benchmark")
+status_items <- fromJSON(file.path(root, "validation", "status.json"))$items
+```
+
+This report presents results produced by the shared validation framework
+(`validation/`, ADR 0009). It contains **no comparison logic**. Each benchmark ran
+native R and OMOPBridge in separate, freshly started processes, each with its own
+database and data. Their canonical outputs were compared by `validation.compare`.
+
+Results establish *computational equivalence* only. They say nothing about the
+clinical or methodological correctness of the analyses.
+
+## Coverage
+
+```{r coverage}
+cov <- do.call(rbind, lapply(reports, function(r) data.frame(
+  Benchmark = r$benchmark, Status = toupper(r$status),
+  Packages = paste(r$packages, collapse = ", "),
+  `Result sets` = nrow(r$results), Run = r$run_id, check.names = FALSE)))
+kable(cov, row.names = FALSE, caption = "Benchmarks with a recorded run")
+kable(data.frame(Area = status_items$area, Status = toupper(status_items$status),
+                 Reason = status_items$reason),
+      caption = "Explicitly NOT validated (no passing native-R comparison yet)")
+```
+
+```{r package-coverage}
+n_of <- function(r, s) sum(r$results$status == s)
+is_empty <- function(r) !is.null(r$results$empty) & (r$results$empty$bridge %in% TRUE) &
+  (r$results$empty$reference %in% TRUE)
+kable(do.call(rbind, lapply(reports, function(r) data.frame(
+  Benchmark = r$benchmark, Status = toupper(r$status),
+  Functions = length(r$functions), Exact = n_of(r, "exact"), Equivalent = n_of(r, "equivalent"),
+  `Exact (full)` = sum(r$results$status == "exact" & r$results$scope == "full"),
+  `Exact/equiv. after exclusions` = sum(r$results$status %in% c("exact", "equivalent") &
+                                           r$results$scope == "partial"),
+  Failed = n_of(r, "failed"), `Not validated` = n_of(r, "not_validated"),
+  `Empty (both sides)` = sum(is_empty(r)), `Non-empty` = sum(!is_empty(r)),
+  `Inputs equivalent` = if (is.null(r$inputs) || !r$inputs$tables) "not recorded" else
+    paste0(r$inputs$equivalent, " (", r$inputs$tables, " tables)"),
+  `Native R reproducible` = if (is.null(r$native_reproducibility)) "not run" else
+    paste0(sum(r$native_reproducibility$status %in% c("exact", "equivalent", "not_validated")), "/",
+           nrow(r$native_reproducibility)),
+  `Untested` = length(r$untested), check.names = FALSE))), row.names = FALSE,
+  caption = paste("Package coverage: result sets by status. Exact and Equivalent count all comparisons;",
+                  "'Exact (full)' compared every column; 'after exclusions' compared all but documented columns.",
+                  "An empty result counts as validated only where spec.json declares the emptiness expected (with a reason)."))
+```
+
+```{r package-levels}
+# Validation level per package (Phase 5F), derived only from the machine-readable results:
+#   equivalent        - the package's own benchmark has no failed result
+#   equivalent@scale  - additionally passed the performance equivalence gate at every size run
+#   exercised         - used inside other packages' benchmarks (supporting), no benchmark of its own
+perf_cfg <- NULL
+perf_latest_file <- file.path(results_dir, "performance", "latest.json")
+if (file.exists(perf_latest_file)) {
+  pr <- fromJSON(fromJSON(perf_latest_file)$report, simplifyVector = FALSE)
+  cfg_file <- file.path(dirname(fromJSON(perf_latest_file)$report), "config.json")
+  if (file.exists(cfg_file)) perf_cfg <- fromJSON(cfg_file, simplifyVector = FALSE)
+}
+primary <- vapply(reports, function(r) r$packages[[1]], "")
+levels <- list()
+for (r in reports) {
+  pkg <- r$packages[[1]]
+  ok <- !any(r$results$status == "failed")
+  lvl <- if (ok) "equivalent" else "failed"
+  scale <- "–"
+  if (ok && !is.null(perf_cfg)) {
+    wfs <- names(Filter(function(w) pkg %in% unlist(w$packages), perf_cfg$workflows))
+    res <- Filter(function(x) x$workflow %in% wfs, pr$results)
+    if (length(res) && all(vapply(res, function(x) isTRUE(x$equivalence$interpretable), TRUE))) {
+      lvl <- "equivalent@scale"
+      scale <- formatC(max(vapply(res, function(x) as.numeric(x$persons), 0)), format = "d", big.mark = ",")
+    }
+  }
+  levels[[pkg]] <- data.frame(Package = pkg, Level = lvl, Benchmark = r$benchmark,
+                              `Largest population with equivalent outputs` = scale,
+                              `Not validated result sets (reviewed)` = sum(r$results$status == "not_validated"),
+                              `Untested functions listed` = length(r$untested), check.names = FALSE)
+}
+supporting <- setdiff(unique(unlist(lapply(reports, function(r) r$packages[-1]))), primary)
+for (pkg in sort(supporting)) {
+  lvl <- "exercised (supporting)"; scale <- "–"
+  if (!is.null(perf_cfg)) {
+    wfs <- names(Filter(function(w) pkg %in% unlist(w$packages), perf_cfg$workflows))
+    res <- Filter(function(x) x$workflow %in% wfs, pr$results)
+    if (length(res) && all(vapply(res, function(x) isTRUE(x$equivalence$interpretable), TRUE))) {
+      lvl <- "exercised (supporting); equivalent outputs in performance workflows"
+      scale <- formatC(max(vapply(res, function(x) as.numeric(x$persons), 0)), format = "d", big.mark = ",")
+    }
+  }
+  levels[[pkg]] <- data.frame(Package = pkg, Level = lvl, Benchmark = "–",
+                              `Largest population with equivalent outputs` = scale,
+                              `Not validated result sets (reviewed)` = NA, `Untested functions listed` = NA,
+                              check.names = FALSE)
+}
+kable(do.call(rbind, levels), row.names = FALSE,
+      caption = paste("Validation level per package. equivalent: own benchmark without failed results;",
+                      "equivalent@scale: also passed the performance equivalence gate at every population size run;",
+                      "exercised: used by other benchmarks only. A level never covers untested functions."))
+```
+
+```{r functions, results = "asis"}
+cat("\n### Function coverage\n\n")
+for (r in reports) {
+  cat("\n**", r$benchmark, "** — compared against native R: ",
+      paste0("`", r$functions, "`", collapse = ", "), "\n", sep = "")
+  if (length(r$untested)) cat("\n*Not tested:*", paste0("\n- ", unlist(r$untested)), "\n")
+}
+```
+
+```{r per-benchmark, results = "asis"}
+fmt <- function(x) ifelse(is.character(x), x, formatC(as.numeric(x), format = "g", digits = 3))
+for (r in reports) {
+  cat("\n## Benchmark:", r$benchmark, "\n\n", r$description, "\n\n")
+  cat("### Specification\n\n")
+  params <- r$parameters
+  print(kable(data.frame(Parameter = names(params),
+                         Value = vapply(params, function(v) as.character(toJSON(v, auto_unbox = TRUE)), "")),
+              row.names = FALSE))
+  cat("\nTime zone `", r$tz, "`, locale `", r$locale, "`. Default tolerance: rtol ",
+      r$default_tolerance$rtol, ", atol ", r$default_tolerance$atol, " (",
+      r$default_tolerance$justification, ").\n\n", sep = "")
+  cat("### Data provenance\n\n")
+  ds <- r$dataset
+  print(kable(data.frame(Field = names(ds), Value = vapply(ds, function(v)
+    paste(unlist(v), collapse = ", "), "")), row.names = FALSE))
+  cat("\n### Results\n\n")
+  res <- r$results
+  print(kable(data.frame(
+    Result = res$name, Status = toupper(res$status),
+    Scope = ifelse(res$scope == "partial", "partial (see exclusions)", "full"), Ordered = res$ordered,
+    `Rows (OMOPBridge / R)` = paste(res$nrow$bridge, res$nrow$reference, sep = " / "),
+    `Max abs diff` = fmt(res$max_abs_diff), `Max rel diff` = fmt(res$max_rel_diff),
+    rtol = res$tolerance$rtol, atol = res$tolerance$atol, Differences = res$n_differences,
+    check.names = FALSE), row.names = FALSE))
+  if (!is.null(r$backend)) cat("\nBackend: ", r$backend, ".\n\n", sep = "")
+  if (!is.null(r$inputs) && r$inputs$tables) {
+    cat("\n### Input equivalence\n\n")
+    cat(r$inputs$tables, "input tables recorded on both sides; all equivalent:",
+        r$inputs$equivalent, "\n\n")
+  }
+  nv <- res[res$status == "not_validated", ]
+  cat("\n### Not validated (empty on both sides, or not reproducible in native R)\n\n")
+  if (nrow(nv) == 0) cat("None.\n\n") else for (i in seq_len(nrow(nv)))
+    cat("- **", nv$name[i], "**: ", nv$reason[i], "\n", sep = "")
+  # jsonlite simplifies excluded_columns to a data frame (one column per excluded
+  # column name, NA where not excluded) or leaves a list; read either shape
+  exc <- res$excluded_columns
+  ex_of <- function(i) {
+    if (is.data.frame(exc)) { v <- unlist(exc[i, , drop = TRUE]); v[!is.na(v)] }
+    else unlist(exc[[i]])
+  }
+  cat("\n### Excluded columns\n\n")
+  ex <- lapply(seq_len(nrow(res)), ex_of)
+  if (!any(lengths(ex))) cat("None.\n\n") else for (i in which(lengths(ex) > 0))
+    for (c in names(ex[[i]])) cat("- **", res$name[i], "** `", c, "`: ", ex[[i]][[c]], "\n", sep = "")
+  sc <- res$stable_comparison
+  if (is.data.frame(sc) && any(!is.na(sc$status))) {
+    cat("\n### Stable-column comparisons under native non-reproducibility\n\n")
+    for (i in which(!is.na(sc$status))) cat("- **", res$name[i], "**: columns ",
+      paste(unlist(sc$columns[i]), collapse = ", "), " → ", toupper(sc$status[i]),
+      "; unstable in native R: ", paste(unlist(sc$unstable_columns[i]), collapse = ", "), "\n", sep = "")
+  }
+  nat <- r$native_reproducibility
+  cat("\n### Native R reproducibility (two independent native runs)\n\n")
+  if (is.null(nat)) cat("Not run for this benchmark.\n\n") else print(kable(data.frame(
+    Result = nat$name, Status = toupper(nat$status), `Max rel diff` = fmt(nat$max_rel_diff),
+    Differences = nat$n_differences, check.names = FALSE), row.names = FALSE))
+  failed <- res[res$status == "failed", ]
+  cat("\n### Failed comparisons\n\n")
+  if (nrow(failed) == 0) cat("None.\n\n") else for (i in seq_len(nrow(failed))) {
+    cat("- **", failed$name[i], "**: ", paste(unlist(failed$differences[i]), collapse = "; "), "\n", sep = "")
+  }
+  cat("\n### Environment\n\n")
+  e <- r$environment
+  pk <- intersect(names(e$reference$packages), c(r$packages, "DBI", "dbplyr", "bit64"))
+  print(kable(data.frame(
+    Item = c("R", "Python", "OMOPBridge", "rpy2", "OMOPBridge commit", "Host", "TZ (R / bridge)",
+             "RNG (R / bridge)", paste("R package", pk)),
+    Value = c(e$reference$r_version, e$bridge$python, e$bridge$omopbridge, e$bridge$rpy2,
+              e$omopbridge_commit %||% "unknown", paste(e$host$os, e$host$machine),
+              paste(e$reference$tz_env, e$bridge$tz_env, sep = " / "),
+              paste(e$reference$rng_kind, e$bridge$rng_kind, sep = " / "),
+              vapply(pk, function(p) paste(e$reference$packages[[p]], e$bridge$packages[[p]],
+                                           sep = " / "), ""))), row.names = FALSE))
+  cat("\n### Execution time (illustrative)\n\n")
+  t <- r$timing
+  print(kable(data.frame(Side = c("Native R", "OMOPBridge"),
+                         `Process wall time (s)` = c(t$reference_seconds, t$bridge_seconds),
+                         `In-process time (s)` = c(t$reference_in_process_seconds,
+                                                    t$bridge_in_process_seconds),
+                         check.names = FALSE), digits = 2, row.names = FALSE))
+  cat("\n*", t$note, ".*\n\n", sep = "")
+}
+```
+
+## Performance and scalability (Phase 5E)
+
+```{r perf-load}
+perf_latest <- file.path(results_dir, "performance", "latest.json")
+perf <- if (file.exists(perf_latest)) fromJSON(fromJSON(perf_latest)$report, simplifyVector = FALSE) else NULL
+has_perf <- !is.null(perf)
+num <- function(x) if (is.null(x)) NA_real_ else as.numeric(x)
+f3 <- function(x) ifelse(is.na(x), "–", formatC(x, format = "g", digits = 3))
+med_iqr <- function(s) if (is.null(s$median)) "–" else paste0(f3(num(s$median)), " (", f3(num(s$iqr)), ")")
+diff_ci <- function(d) {
+  if (is.null(d) || is.null(d$ci)) return("–")
+  paste0(f3(num(d$difference)), " [", f3(num(d$ci[[1]])), ", ", f3(num(d$ci[[2]])), "]",
+         if (isTRUE(d$distinguishable)) " *" else "")
+}
+metric_rows <- function(cats) {
+  rows <- list()
+  for (r in perf$results) for (k in names(r$metrics)) {
+    m <- r$metrics[[k]]
+    if (!(m$category %in% cats)) next
+    rows[[length(rows) + 1]] <- data.frame(
+      Dataset = r$dataset, Persons = format(r$persons, big.mark = ","), Workflow = r$workflow, Metric = k,
+      `Native R median (IQR)` = med_iqr(m$native_r), `OMOPBridge median (IQR)` = med_iqr(m$omopbridge),
+      `Difference [95% CI]` = diff_ci(m$difference), check.names = FALSE)
+  }
+  if (length(rows)) do.call(rbind, rows) else data.frame()
+}
+```
+
+```{r perf-none, results = "asis", eval = !has_perf}
+cat("No performance run was found (`", perf_latest, "`). Run `python -m validation.performance`.\n", sep = "")
+```
+
+```{r perf-body, results = "asis", eval = has_perf}
+cat("These are measurements from run `", perf$run_id, "`. **Timings are reported only for workflows whose ",
+    "outputs passed the equivalence gate.** Differences are OMOPBridge minus native R, in seconds unless the ",
+    "metric says otherwise. `*` marks a difference whose bootstrap 95% interval excludes 0. Every unit of ",
+    "replication is a fresh process, and *warm* is the median of iterations 2..n within a process. ",
+    "No statement here says that either side is faster beyond what these intervals show.\n\n", sep = "")
+
+cat("### Datasets\n\n")
+ds <- do.call(rbind, lapply(perf$datasets, function(d) {
+  rows <- function(t) if (is.null(d$tables[[t]])) NA else d$tables[[t]]$rows
+  data.frame(Dataset = d$name, Persons = format(d$persons, big.mark = ","),
+             `Conditions` = format(rows("condition_occurrence"), big.mark = ","),
+             `Drug exposures` = format(rows("drug_exposure"), big.mark = ","),
+             `Measurements` = format(rows("measurement"), big.mark = ","),
+             `Clinical records / person` = if (is.null(d$density$records_per_person)) NA else
+               round(num(d$density$records_per_person), 2),
+             `DuckDB MB` = round(d$file$bytes / 2^20, 1), `Generation s` = round(num(d$generation_seconds)),
+             sha256 = substr(d$file$sha256, 1, 12), Source = d$source, check.names = FALSE)
+}))
+print(kable(ds, row.names = FALSE, caption = "Datasets: provenance, sizes, record density and checksums (full manifests in report.json)"))
+cat("\nClinical record density is clinical-table rows per person. **GiBleed is much denser than the synthetic ",
+    "datasets**, so moving from GiBleed to the synthetic sizes changes density as well as population. ",
+    "Scalability is therefore read across the synthetic sizes, which share one density.\n\n", sep = "")
+
+cat("\n### Experimental controls\n\n")
+ctl <- perf$controls
+print(kable(data.frame(
+  Control = c("Fresh processes per side", "Iterations per process", "DuckDB threads", "Order", "Process",
+              "Cache conditions", "Timing method", "Unit of replication", "Host", "CPU / memory",
+              "OMOPBridge commit"),
+  Value = c(paste(names(ctl$repeats), unlist(ctl$repeats), sep = ": ", collapse = "; "),
+            ctl$iterations_per_process, ctl$duckdb_threads, ctl$order, ctl$process, ctl$cache, ctl$timing,
+            ctl$unit_of_replication, perf$host$os,
+            paste(perf$host$cpu_count, "CPUs,", round(num(perf$host$memory_bytes) / 2^30), "GB"),
+            perf$omopbridge_commit %||% "unknown")), row.names = FALSE))
+
+cat("\n### 1. Scientific equivalence (gate)\n\n")
+print(kable(do.call(rbind, lapply(perf$results, function(r) data.frame(
+  Dataset = r$dataset, Workflow = r$workflow, Equivalence = toupper(r$equivalence$status),
+  `Timings interpretable` = isTRUE(r$equivalence$interpretable),
+  `Runs (R / OMOPBridge)` = paste(r$runs$native_r, r$runs$omopbridge, sep = " / "),
+  `Consistent across repetitions (R / OMOPBridge)` = paste(
+    r$equivalence$repetition_consistency$native_r$status %||% "not recorded",
+    r$equivalence$repetition_consistency$omopbridge$status %||% "not recorded", sep = " / "),
+  check.names = FALSE))),
+  row.names = FALSE))
+
+cat("\n### 2. Interoperability overhead: startup, loading and per-call cost\n\n",
+    "`runtime_init` (starting embedded R) exists only on the OMOPBridge side; on the native side R starts with ",
+    "the process. `process.startup_seconds` runs from process spawn to the first measured instruction.\n\n", sep = "")
+print(kable(metric_rows(c("startup_and_loading", "interoperability_micro")), row.names = FALSE))
+cat("\n**Process totals and unmeasured overhead.** Totals are wall time and peak RSS for the whole process. ",
+    "The unmeasured overhead is kept separate from startup:\n\n",
+    "- `shutdown_seconds`: from results written to process exit;\n",
+    "- `unaccounted_in_process_seconds`: in-process time outside every timed phase and step, such as ",
+    "recording outputs and writing results;\n",
+    "- `outside_measured_seconds`: startup and shutdown combined, for runs recorded before they could be ",
+    "separated.\n\n", sep = "")
+print(kable(metric_rows(c("process_totals", "unmeasured_process_overhead")), row.names = FALSE))
+
+cat("\n### 3. Analytical and database time\n\n",
+    "The same R functions run on both sides, so differences here are OMOPBridge call overhead, not ",
+    "different analytics.\n\n", sep = "")
+print(kable(metric_rows(c("analytical_database", "query_building")), row.names = FALSE))
+
+cat("\n### 4. Collection and conversion\n\n",
+    "Conversion to pandas has no native R counterpart: it is a cost only OMOPBridge users pay, and only ",
+    "when they ask for it.\n\n", sep = "")
+print(kable(metric_rows(c("collection", "conversion")), row.names = FALSE))
+```
+
+```{r perf-scaling, eval = has_perf && length(perf$scalability) > 0, fig.width = 10, fig.height = 7}
+library(ggplot2)
+sc <- do.call(rbind, lapply(perf$scalability, function(s) {
+  if (!grepl("warm$", s$metric)) return(NULL)
+  do.call(rbind, lapply(s$points, function(p) data.frame(
+    workflow = s$workflow, metric = sub("^step\\.(.*)\\.warm$", "\\1", s$metric),
+    side = s$side, persons = num(p[[1]]), seconds = num(p[[2]]))))
+}))
+if (!is.null(sc) && nrow(sc)) {
+  print(ggplot(sc, aes(persons, seconds, colour = side, group = side)) + geom_line() + geom_point() +
+    scale_x_log10() + scale_y_log10() + facet_wrap(~ paste(workflow, metric, sep = ": "), scales = "free_y") +
+    labs(x = "Persons (log scale)", y = "Median warm time, s (log scale)", colour = NULL,
+         title = "Scalability: median warm step time by population size") +
+    theme_minimal(base_size = 9) + theme(legend.position = "bottom"))
+  slopes <- do.call(rbind, lapply(perf$scalability, function(s) if (!is.null(s$loglog_slope))
+    data.frame(Workflow = s$workflow, Metric = s$metric, Side = s$side, Sizes = length(s$points),
+               `Log-log slope` = round(num(s$loglog_slope), 2), check.names = FALSE)))
+  if (!is.null(slopes)) print(kable(slopes, row.names = FALSE,
+    caption = "Slope of log(time) on log(persons): 1 is linear scaling, below 1 sub-linear (needs >= 3 sizes)"))
+}
+```
+
+```{r perf-limits, results = "asis", eval = has_perf}
+cat("\n### 5. Experimental limitations\n\n",
+    "- **One machine.** These are results for the recorded host only (see the controls above).\n",
+    "- **Warm OS page cache.** The dataset file is copied immediately before every run. Cold-OS-cache runs ",
+    "were not performed, so none are claimed. The DuckDB buffer cache is cold at each process start.\n",
+    "- **Synthetic data.** omock data at fixed seeds; concepts are chosen by a fixed rule (the most frequent). ",
+    "Real CDMs have different distributions, and timings can differ.\n",
+    "- **DuckDB only.** PostgreSQL remains unvalidated until a disposable server is available.\n",
+    "- **Peak memory** is the whole process (R, plus Python and the pandas copy on the OMOPBridge side), ",
+    "from `os.wait4`. It is not measured on native Windows.\n",
+    "- **10M patients** is configured but not run on this host (16 GB RAM); see `Performance_Todo_64GB.md`.\n",
+    "- **Small samples.** Intervals from 3–5 processes per side are wide; borderline differences are not ",
+    "conclusions.\n", sep = "")
+```
+
+## Reproducing these results
+
+```bash
+git clone <repository> && cd OMOPBridge
+python -m venv .venv && source .venv/bin/activate && pip install -e ".[test]"
+# only if R fails to start and `omopbridge doctor` recommends it: export RPY2_CFFI_MODE=ABI
+# optional: restore the pinned R packages into an isolated library (Phase 4)
+#   omopbridge restore study.lock.json /path/to/isolated/library
+python -m validation.runner                          # all benchmarks -> validation-results/<benchmark>/<run>/
+quarto render examples/validation-report.qmd --output-dir /tmp/omb-report
+```
+
+Every run folder keeps `reference.json` (native R), `bridge.json` (OMOPBridge),
+`report.json`, `report.md` and both process logs. Datasets are verified against
+pinned sha256 checksums before use and are never downloaded implicitly
+(`validation/datasets.py`).

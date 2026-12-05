@@ -1,0 +1,50 @@
+{
+  "note": "Areas without a passing native-R comparison. Listed so reports never imply coverage that does not exist. Per-package untested functions are listed in each benchmark's spec.json ('untested') and report.",
+  "items": [
+    {
+      "area": "PostgreSQL backend (tests/test_omop_5b.py)",
+      "status": "not_validated",
+      "reason": "no disposable server supplied via OMOPBRIDGE_POSTGRES_URL; nothing installed locally"
+    },
+    {
+      "area": "All Phase 5C packages on any backend other than DuckDB",
+      "status": "not_validated",
+      "reason": "every benchmark runs on in-memory DuckDB (or local data frames for visOmopResults / OmopStudyBuilder)"
+    },
+    {
+      "area": "Populations above 1M persons, other record densities and real (non-synthetic) CDMs",
+      "status": "not_validated",
+      "reason": "Phase 5E showed equivalent outputs on synthetic omock data from 10k to 1M persons at about 4 clinical records per person, and on GiBleed (about 80 per person). The 10M run (needs about 32 GB RAM; Performance_Todo_64GB.md), denser synthetic data and real CDMs have not been run"
+    },
+    {
+      "area": "Plots, htmlwidgets and gt tables (ggplot2, plotly, reactable, gt)",
+      "status": "not_validated",
+      "reason": "only object classes and widget data are compared; rendered visual output is not (Phase 6)"
+    },
+    {
+      "area": "TreatmentPatterns with CIRCE (JSON) cohort definitions",
+      "status": "not_validated",
+      "reason": "CirceR is not installed and needs Java; concept-based cohorts were used instead"
+    },
+    {
+      "area": "TreatmentPatterns counts_age",
+      "status": "not_validated",
+      "reason": "not reproducible between native R runs (countAge breaks ties in indexYear by row order; five runs all differed). personId and sortOrder are excluded from the raw history comparison; histories keyed by subject_id and per-subject sequences are compared in full"
+    },
+    {
+      "area": "OmopStudyBuilder functions needing Docker, GitHub or renv restores",
+      "status": "not_validated",
+      "reason": "no Docker, no valid GitHub credentials, no library changes allowed"
+    },
+    {
+      "area": "OmopSketch example notebook (examples/03_database_characterisation.ipynb)",
+      "status": "not_validated",
+      "reason": "demonstrations; their functions are validated only through validation/benchmarks/omop_sketch"
+    },
+    {
+      "area": "Cold-OS-cache performance and performance on machines other than the development host",
+      "status": "not_validated",
+      "reason": "Phase 5E timings were measured with a warm OS page cache on one macOS arm64 machine; no cold-cache runs were performed"
+    }
+  ]
+}

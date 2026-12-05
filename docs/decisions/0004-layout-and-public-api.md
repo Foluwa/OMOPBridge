@@ -20,7 +20,8 @@ Public API for 0.1: `configure`, `diagnostics`, `import_package`, `Runtime`,
 `compatibility` (module `compatibility.py`), `annotate`, `validate_arguments`,
 `Package.function_metadata/package_info/export_metadata`, `CompatibilityError` and
 `CompatibilityWarning` (ADRs 0007, 0008). `describe()`/`metadata()` keep their
-phase 2 shape. `datasets` (OMOP), `artifacts`, `applications`, `reports` are not
+phase 2 shape. Phase 5 added `RObject.to_pandas()`, `RObject.is_lazy_table` and passing
+R function proxies as arguments (ADR 0009). `datasets` (OMOP), `artifacts`, `applications`, `reports` are not
 exposed until implemented.
 
 Naming: `pkg.fn` resolves an exact export, else a unique snake_case alias

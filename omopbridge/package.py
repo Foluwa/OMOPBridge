@@ -26,7 +26,7 @@ class Package:
         self._runtime = runtime
         self.name = name
         self._lib_loc = lib_loc
-        info = plain(runtime.run("package_info", runtime.ro.StrVector([name])))
+        info = plain(runtime.run("package_info", runtime.strs([name])))
         exports = info["exports"]
         exports = [] if exports is None else (exports if isinstance(exports, list) else [exports])
         self.version: str = info["version"]
@@ -51,8 +51,8 @@ class Package:
         """Exported names that are functions, sorted."""
         if self._is_function is None:
             rt = self._runtime
-            flags = plain(rt.run("is_function_export", rt.ro.StrVector([self.name]),
-                                 rt.ro.StrVector(list(self._exports))))
+            flags = plain(rt.run("is_function_export", rt.strs([self.name]),
+                                 rt.strs(list(self._exports))))
             flags = [] if flags is None else (flags if isinstance(flags, list) else [flags])
             self._is_function = dict(zip(self._exports, flags))
         return [n for n in self._exports if self._is_function.get(n)]
@@ -152,16 +152,16 @@ class Package:
     def list_datasets(self) -> List[str]:
         """Datasets shipped with the package (``utils::data(package=)``)."""
         rt = self._runtime
-        lib = rt.ri.NULL if self._lib_loc is None else rt.ro.StrVector(self._lib_loc)
-        items = plain(rt.run("datasets", rt.ro.StrVector([self.name]), lib))
+        lib = rt.ri.NULL if self._lib_loc is None else rt.strs(self._lib_loc)
+        items = plain(rt.run("datasets", rt.strs([self.name]), lib))
         items = [] if items is None else (items if isinstance(items, list) else [items])
         return sorted(item.split(" (")[0] for item in items)
 
     def dataset(self, name: str, *, convert: str = "preserve") -> Any:
         """Load a package dataset without attaching it anywhere."""
         rt = self._runtime
-        lib = rt.ri.NULL if self._lib_loc is None else rt.ro.StrVector(self._lib_loc)
-        items = plain(rt.run("datasets", rt.ro.StrVector([self.name]), lib)) or []
+        lib = rt.ri.NULL if self._lib_loc is None else rt.strs(self._lib_loc)
+        items = plain(rt.run("datasets", rt.strs([self.name]), lib)) or []
         items = items if isinstance(items, list) else [items]
         item = name
         for entry in items:
@@ -171,14 +171,14 @@ class Package:
                 break
         else:
             raise ExportNotFoundError(f"R package {self.name!r} has no dataset {name!r}")
-        value = rt.run("load_dataset", rt.ro.StrVector([self.name]), rt.ro.StrVector([item]),
-                       rt.ro.StrVector([name]), lib)
-        return _convert_result(value, rt, convert)
+        with rt.session():   # conversion reads R memory: keep it under the lock
+            value = rt.run("load_dataset", rt.strs([self.name]), rt.strs([item]), rt.strs([name]), lib)
+            return _convert_result(value, rt, convert)
 
     # -- access ----------------------------------------------------------------
     def _raw(self, exact: str) -> Any:
         rt = self._runtime
-        return rt.run("get_export", rt.ro.StrVector([self.name]), rt.ro.StrVector([exact]))
+        return rt.run("get_export", rt.strs([self.name]), rt.strs([exact]))
 
     def _get(self, exact: str) -> Any:
         fn = self._functions.get(exact)
@@ -231,6 +231,13 @@ class RFunction:
     @property
     def r_name(self) -> str:
         return self._name
+
+    def __omopbridge_sexp__(self, rt: Any) -> Any:
+        """The R function itself, so it can be passed to other R functions."""
+        if rt is not self._package._runtime:
+            from .exceptions import InvalidHandleError
+            raise InvalidHandleError("this R function belongs to another runtime")
+        return self._value
 
     @property
     def __doc__(self) -> str:  # type: ignore[override]
@@ -335,7 +342,7 @@ class RFunction:
                     kinds.append("value")
                     values.append(conversion.to_r(value, rt))
             result = rt.call(self._package.name, self._name, None, names, values, kinds)
-        return _convert_result(result, rt, convert)
+            return _convert_result(result, rt, convert)   # conversion reads R memory: under the lock
 
 
 def _is_function(value: Any, rt: Any) -> bool:

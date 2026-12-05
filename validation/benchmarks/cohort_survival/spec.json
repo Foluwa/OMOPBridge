@@ -1,0 +1,31 @@
+{
+  "name": "cohort_survival",
+  "description": "CohortSurvival on its own MGUS2 mock CDM (DuckDB; survival::mgus2 data with real death and progression events): survival time, status and censoring per patient; single-event Kaplan-Meier survival overall and by sex; competing-risk cumulative incidence (progression with death as competing event); numbers at risk, events, censoring, survival probabilities, 95% CIs, median and restricted mean survival.",
+  "packages": ["CohortSurvival", "omopgenerics", "duckdb"],
+  "functions": ["CohortSurvival::mockMGUS2cdm", "CohortSurvival::addCohortSurvival",
+                "CohortSurvival::estimateSingleEventSurvival", "CohortSurvival::estimateCompetingRiskSurvival",
+                "CohortSurvival::asSurvivalResult", "CohortSurvival::riskTable", "omopgenerics::settings"],
+  "untested": ["plotSurvival (ggplot; Phase 6)", "tableSurvival / tableSurvivalEvents / tableSurvivalAttrition (gt)",
+               "censorOnDate, followUpDays and outcomeWashout variations", "filterSurvivalChanges",
+               "availableSurvivalGrouping", "GiBleed (no death table)"],
+  "generated_data": {"generator": "CohortSurvival::mockMGUS2cdm", "arguments": {}, "seed": 20261204, "seed_reason": "mockMGUS2cdm assigns observation_period_id with an unseeded sample(); without a seed native R is not reproducible against itself (observed 2026-12-04)",
+                     "note": "deterministic fixture built from survival::mgus2 (1,384 patients)",
+                     "verification": "person, observation_period and all cohorts compared before results"},
+  "backend": "duckdb (mockMGUS2cdm)",
+  "parameters": {"input_tables": ["person", "observation_period", "mgus_diagnosis", "death_cohort", "progression"],
+                 "strata": "sex", "seed": 20261204},
+  "reference_repeats": 2,
+  "tz": "UTC", "locale": "C",
+  "default_tolerance": {"rtol": 1e-12, "atol": 0.0,
+                        "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"},
+  "results": {
+    "input_person": {"ordered": false}, "input_observation_period": {"ordered": false},
+    "input_mgus_diagnosis": {"ordered": false}, "input_death_cohort": {"ordered": false},
+    "input_progression": {"ordered": false}, "survival_cohort": {"ordered": false},
+    "single_event": {"ordered": false}, "single_event_survival": {"ordered": false},
+    "single_event_events": {"ordered": false}, "single_event_summary": {"ordered": false},
+    "single_event_attrition": {"ordered": false},
+    "competing_risk": {"ordered": false}, "competing_risk_survival": {"ordered": false},
+    "risk_table": {"ordered": false}
+  }
+}

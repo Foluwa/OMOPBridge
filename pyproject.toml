@@ -21,4 +21,11 @@ omopbridge = "omopbridge.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["network: integration test that downloads from CRAN/GitHub/GitLab/R-universe/Bioconductor (run with OMOPBRIDGE_NETWORK_TESTS=1)"]
+pythonpath = ["."]  # the validation/ research framework (not part of the package)
+markers = [
+    "network: integration test that downloads from CRAN/GitHub/GitLab/R-universe/Bioconductor (run with OMOPBRIDGE_NETWORK_TESTS=1)",
+    "omop: needs OMOP R packages (omopgenerics, omock, CDMConnector...) and the GiBleed dataset; skipped with a reason otherwise",
+    "database: needs a database backend (DuckDB in-process; PostgreSQL via OMOPBRIDGE_POSTGRES_URL)",
+    "equivalence: compares OMOPBridge results with native R (Rscript) as the reference",
+    "performance: benchmarks (run explicitly; not part of correctness gates)",
+]

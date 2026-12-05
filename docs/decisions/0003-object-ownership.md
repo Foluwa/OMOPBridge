@@ -15,6 +15,25 @@ Status: accepted (phase 2) · Date: 2026-12-04
 - Specialised handles (CDMReference, LazyTable, …) are later subclasses/adapters
   registered on top of this mechanism, not a second object model.
 
+## Threading, lifetime and fork safety (pre-5G remediation, 2026-12-05)
+- **One lock for R.** Every R interaction through OMOPBridge runs inside
+  `Runtime.session()`, which holds rpy2's process-wide re-entrant lock
+  (`openrlib.rlock`): calls, result conversion, element access, vector construction and
+  buffer reads. Nested sessions on the same thread only count depth. This closes the
+  audit finding that conversion read R memory after the lock was released.
+- **Lifetime.** An `RObject` keeps its R object alive. When it is finalised it releases
+  the handle under the lock; if another thread holds the lock, the handle is queued and
+  released when that thread's outermost session exits (or by the finaliser itself if the
+  lock became free meanwhile). A handle stays queued only while the lock is held, for
+  example by a session that has not ended; the queue has no fixed size limit.
+- **Upstream limit.** rpy2 releases its own objects (`R_ReleaseObject`) without a lock,
+  on whatever thread drops the last reference, so raw rpy2 objects from `.rpy2` are not
+  covered. The guarantee is tested, serialised multithreaded access under this runtime
+  model, not thread safety of R; parallel R work belongs in separate processes.
+- **Fork.** A forked child raises `RuntimeStateError` on any R interaction, including
+  from a session that was active in the parent when it forked, and never releases
+  inherited R objects (rpy2's release is disabled in the child by an at-fork hook).
+
 ## Consequences
 R garbage collection follows Python references. Worker isolation and explicit
 invalidation arrive with production workers (phase 10).

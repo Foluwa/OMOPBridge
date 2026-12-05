@@ -1,0 +1,39 @@
+# Extended checks: manual or weekly, never required on pull requests.
+# The full offline suite; OMOP-, database- and performance-marked tests skip with a reason
+# when their packages or datasets are absent. Scientific benchmarks and performance runs
+# (validation/) need the OMOP R stack and datasets and are run on dedicated machines.
+#
+# AUTOMATIC EXECUTION IS TEMPORARILY DISABLED: manual dispatch only, until a separate
+# approval. Re-enable by restoring:
+#   schedule:
+#     - cron: "0 4 * * 1"
+name: extended
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-suite:
+    runs-on: ubuntu-latest
+    env:
+      RPY2_CFFI_MODE: ABI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - run: Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics"))'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -rs --junitxml=junit-offline.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extended-offline
+          path: junit-offline.xml

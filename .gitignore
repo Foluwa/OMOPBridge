@@ -38,3 +38,14 @@ htmlcov/
 renv/library/
 renv/staging/
 DOC.md
+# Phase 5 equivalence evidence (kept on failure)
+validation-results/
+
+# Temporary databases and notebook/Quarto caches
+*.duckdb
+*.duckdb.wal
+.ipynb_checkpoints/
+.quarto/
+
+# Local planning notes (guidance moved to docs/reproducing.md)
+Performance_Todo_64GB.md

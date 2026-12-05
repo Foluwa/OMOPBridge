@@ -66,11 +66,19 @@ def test_credentials_are_redacted(monkeypatch):
 
 
 # -- R selection -----------------------------------------------------------------------------
+# Expectations are derived from the R actually in use (not hard-coded to one machine); the
+# assertions stay exact. Invalid versions and paths below are controlled fixtures.
+def _this_r():
+    return r_installation(default_r_home())
+
+
 def test_r_installations_are_discovered_and_selected():
+    this = _this_r()
     found = find_r_installations()
-    assert any(i.version == "4.5.2" and i.compatible_with_python for i in found)
+    assert any(i.version == this.version and i.compatible_with_python for i in found)
     assert select_r() is None  # nothing requested: rpy2's default discovery
-    assert select_r(r_version=">= 4.5").version == "4.5.2"
+    assert select_r(r_version=this.version).version == this.version
+    assert VersionSpec(f">= {this.minor}").satisfied_by(select_r(r_version=f">= {this.minor}").version)
     assert select_r(r_home=found[0].home).home == found[0].home
     with pytest.raises(RuntimeSelectionError, match="no installed R satisfies"):
         select_r(r_version="< 3")
@@ -81,6 +89,7 @@ def test_r_installations_are_discovered_and_selected():
 
 
 def test_r_is_selected_before_initialisation_and_never_switched():
+    this = _this_r()
     data = run_py('''
         import json, omopbridge
         from rpy2.rinterface_lib import embedded
@@ -91,7 +100,7 @@ def test_r_is_selected_before_initialisation_and_never_switched():
             except omopbridge.RuntimeSelectionError as exc:
                 errors.append(type(exc).__name__)
         initialised_after_errors = embedded.isinitialized()
-        rt = omopbridge.configure(r_version=">=4.5")
+        rt = omopbridge.configure(r_version=">=MINOR")
         switch = []
         for kwargs in ({"r_version": "<4"}, {"r_home": "/nonexistent/R"}):
             try:
@@ -100,10 +109,10 @@ def test_r_is_selected_before_initialisation_and_never_switched():
                 switch.append(type(exc).__name__)
         print(json.dumps({"errors": errors, "initialised": initialised_after_errors,
                           "version": rt.r_version, "home": rt.r_home, "switch": switch}))
-    ''')
+    '''.replace("MINOR", this.minor))
     assert data["errors"] == ["RuntimeSelectionError", "RuntimeSelectionError"]
     assert data["initialised"] is False  # rejected requests never started R
-    assert data["version"] == "4.5.2"
+    assert data["version"] == this.version
     assert data["switch"] == ["RuntimeStateError", "RuntimeSelectionError"]
 
 
@@ -273,10 +282,11 @@ def test_environment_layout_and_listing(tmp_path, monkeypatch, r_sources):
     monkeypatch.setenv("OMOPBRIDGE_HOME", str(tmp_path))
     env = Environment("study", repos=[r_sources["repo"]])
     assert env.path == tmp_path / "environments" / "study"
-    assert env.library.name == "R-4.5-aarch64"
+    this = _this_r()
+    assert env.library.name == f"R-{this.minor}-{this.arch}"
     assert env.install("vfix").version == "0.2.0"  # repository from the environment
     info = env.info()
-    assert info["r_version"] == "4.5.2" and info["packages"] == {"vfix": "0.2.0"}
+    assert info["r_version"] == this.version and info["packages"] == {"vfix": "0.2.0"}
     assert Environment.list() == ["study"]
     with pytest.raises(RuntimeSelectionError):
         Environment("old", r_version="< 3").library
@@ -292,7 +302,7 @@ def test_doctor_cli():
     assert out.returncode == 0, out.stderr
     report = json.loads(out.stdout)
     checks = {c["check"]: c for c in report["checks"]}
-    assert checks["selected_r"]["status"] == "ok" and "4.5.2" in checks["selected_r"]["detail"]
+    assert checks["selected_r"]["status"] == "ok" and _this_r().version in checks["selected_r"]["detail"]
     assert checks["embedded_r"]["status"] == "ok"
     assert checks["r_package:remotes"]["status"] == "ok"
     assert report["status"] in ("ok", "warn")
@@ -301,3 +311,17 @@ def test_doctor_cli():
                          capture_output=True, text=True, cwd=str(ROOT), timeout=300)
     assert bad.returncode == 1
     assert "[FAIL] selected_r" in bad.stdout and "R RHOME" in bad.stdout
+
+
+def test_architecture_mismatch_is_detected_with_controlled_installations():
+    """Controlled fixture: no second R is needed to test the mismatch rule."""
+    import platform
+    from omopbridge.environment import RInstallation, _same_arch
+    assert _same_arch("arm64", "aarch64") and _same_arch("x86_64", "AMD64") and not _same_arch("aarch64", "x86_64")
+    machine = platform.machine()
+    other = "x86_64" if _same_arch(machine, "aarch64") else "aarch64"
+    mine = RInstallation(home="/r", version="4.9.9", platform=f"{machine}-test-os", rscript="/r/Rscript",
+                         system_library="/r/library")
+    foreign = RInstallation(home="/r", version="4.9.9", platform=f"{other}-test-os", rscript="/r/Rscript",
+                            system_library="/r/library")
+    assert mine.compatible_with_python and not foreign.compatible_with_python

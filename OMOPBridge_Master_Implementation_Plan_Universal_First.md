@@ -1,6 +1,6 @@
 # OMOPBridge — Master implementation specification
 
-**Status:** Phases 0–4 implemented and tested (see README, docs/decisions and the phase 3 and 4 records in Section 20); later phases proposed. **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
+**Status:** Phases 0–4 implemented and tested (see README, docs/decisions and the phase 3 and 4 records in Section 20). Phase 5 is in progress: 5A is done, and 5B–5F are planned in docs/phase5-plan.md. Later phases are proposed. **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
 
 ## 1. Vision and engineering principles
 
@@ -450,7 +450,7 @@ Research contribution candidates: cross-language OMOP interoperability, exact ob
 | 2 | Generic conversion and objects | Native R equivalence for general statistics, model round trips, unknown classes, integer64/date fidelity, Pandas/NumPy |
 | 3 | Universal sources and versions | Local fixture and GitHub/CRAN installation; explicit versions, R selection, diagnostics; no silent upgrades |
 | 4 | Metadata and compatibility | JSON metadata, fixture signature changes, nonblocking reports, pinned environment restore |
-| 5 | OMOP domain validation | GiBleed cohort equivalence, omock, DuckDB/PostgreSQL and specialised objects only as needed |
+| 5 | OMOP domain validation | GiBleed cohort equivalence, omock, DuckDB (validated) and PostgreSQL (pending a disposable server), specialised objects only as needed. Status: 5A–5F complete, 5G approved; see `docs/phase5-plan.md` |
 | 6 | Generic artefacts | Static plots, HTML widgets, file capture, manifests; non-OMOP examples |
 | 7 | Generic applications | Isolated Shiny launch, readiness, stop, generated app support |
 | 8 | OmopViewer integration | Real upstream app generation and interactive smoke test |

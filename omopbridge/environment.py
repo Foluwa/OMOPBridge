@@ -95,7 +95,13 @@ def _spec(version: Union[None, str, VersionSpec]) -> Optional[VersionSpec]:
 
 # -- redaction ------------------------------------------------------------------------
 _USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
-_SECRET_VARS = ("GITHUB_PAT", "GITHUB_TOKEN", "GITLAB_PAT", "GITLAB_TOKEN", "BITBUCKET_PASSWORD")
+# Credential variables whose *values* are masked wherever OMOPBridge writes logs, errors or
+# reports: the Git hosting tokens R's remotes/pak/gitcreds read (GH_TOKEN is the gh CLI's),
+# and libpq's PGPASSWORD (PostgreSQL tests and examples). URL credentials are masked by
+# _USERINFO for every scheme. Values shorter than 6 characters are not masked (too likely
+# to match ordinary text).
+_SECRET_VARS = ("GITHUB_PAT", "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_PAT", "GITLAB_TOKEN",
+                "BITBUCKET_PASSWORD", "PGPASSWORD")
 
 
 def redact(text: str) -> str:
@@ -244,7 +250,7 @@ def _query_installation(home: str) -> RInstallation:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeSelectionError(f"R at {home!r} could not be started: {exc}") from exc
     if out.returncode != 0:
-        raise RuntimeSelectionError(f"R at {home!r} failed to start: {out.stderr.strip()[-500:]}")
+        raise RuntimeSelectionError(f"R at {home!r} failed to start: {redact(out.stderr.strip()[-500:])}")
     info = _decode_kv(out.stdout)
     tools = {k[5:]: v for k, v in info.items() if k.startswith("tool_") and v}
     return RInstallation(home=info["home"], version=info["version"], platform=info["platform"],
@@ -992,7 +998,7 @@ def _renv_run(mode: str, r_home: Optional[str], request: Dict[str, Any], tmp: Pa
     script, req_file, out_file = tmp / "renv.R", tmp / "request.txt", tmp / "result.txt"
     script.write_text(_LOCK_R, encoding="utf-8")
     req_file.write_text(_encode_kv({**request, "mode": mode}), encoding="utf-8")
-    env: Dict[str, Optional[str]] = {v: None for v in _SECRET_VARS + ("GH_TOKEN",)}
+    env: Dict[str, Optional[str]] = {v: None for v in _SECRET_VARS}
     env.update(RENV_PATHS_ROOT=str(tmp / "renv-root"), RENV_PATHS_CACHE=str(tmp / "renv-cache"),
                RENV_CONFIG_CACHE_ENABLED="FALSE", RENV_CONFIG_AUTO_SNAPSHOT="FALSE",
                RENV_PATHS_LOCAL=str(local_dir or tmp / "renv-local"))
@@ -1196,7 +1202,21 @@ def restore(lockfile: Union[PathLike, Dict[str, Any]], library: Union[PathLike, 
             if src is None or not src.exists():
                 raise PackageInstallError(f"local source for {name} not found ({src}); pass "
                                           "local_sources={name: path}")
-            if entry.get("sha256") and content_hash(src) != entry["sha256"]:
+            expected = entry.get("sha256")
+            if entry["restore"] == "local":
+                # A lockfile-designated local source is built only if it matches a recorded,
+                # well-formed sha256, checked before any build or install step.
+                if not (isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected)):
+                    if not allow_unverified:
+                        raise PackageVersionError(
+                            f"the lockfile has no valid sha256 for local package {name}; refusing to "
+                            "build unverified code (pass allow_unverified=True to accept it)", name=name)
+                elif content_hash(src) != expected:
+                    raise PackageVersionError(f"{src} does not match the locked {name} "
+                                              f"{entry['version']} (sha256 differs); refusing to "
+                                              "substitute different code", name=name)
+            elif expected and content_hash(src) != expected:
+                # an explicitly supplied local source for a package of unrecorded origin
                 raise PackageVersionError(f"{src} does not match the locked {name} "
                                           f"{entry['version']} (sha256 differs); refusing to "
                                           "substitute different code", name=name)
@@ -1214,7 +1234,7 @@ def restore(lockfile: Union[PathLike, Dict[str, Any]], library: Union[PathLike, 
                                       env=_subprocess_env(inst.home), timeout=timeout)
                 made = list(built.glob(f"{name}_*.tar.gz"))
                 if proc.returncode != 0 or not made:
-                    raise PackageInstallError(f"could not build {name} from {src}: {proc.stderr[-1000:]}")
+                    raise PackageInstallError(f"could not build {name} from {src}: {redact(proc.stderr[-1000:])}")
                 shutil.copy(made[0], tarball)
             else:
                 shutil.copy(src, tarball)

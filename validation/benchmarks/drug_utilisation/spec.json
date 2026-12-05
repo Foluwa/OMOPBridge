@@ -1,0 +1,191 @@
+{
+  "name": "drug_utilisation",
+  "description": "DrugUtilisation on its own seeded mock CDM (mockDrugUtilisation, 1,000 individuals, DuckDB): ingredient and concept-set drug cohorts with era collapsing, first-entry restriction, per-patient exposure metrics (exposures, eras, days exposed/prescribed, initial and cumulative dose and quantity), utilisation summaries, indication, treatment, proportion of patients covered, drug restart and dose coverage.",
+  "packages": [
+    "DrugUtilisation",
+    "CodelistGenerator",
+    "omopgenerics",
+    "duckdb"
+  ],
+  "functions": [
+    "DrugUtilisation::mockDrugUtilisation",
+    "DrugUtilisation::generateIngredientCohortSet",
+    "DrugUtilisation::generateDrugUtilisationCohortSet",
+    "DrugUtilisation::requireIsFirstDrugEntry",
+    "DrugUtilisation::addDrugUtilisation",
+    "DrugUtilisation::summariseDrugUtilisation",
+    "DrugUtilisation::summariseIndication",
+    "DrugUtilisation::summariseTreatment",
+    "DrugUtilisation::summariseProportionOfPatientsCovered",
+    "DrugUtilisation::summariseDrugRestart",
+    "DrugUtilisation::summariseDoseCoverage",
+    "CodelistGenerator::getDrugIngredientCodes"
+  ],
+  "untested": [
+    "generateAtcCohortSet (no ATC hierarchy in the mock)",
+    "erafyCohort",
+    "require*: ObservationBeforeDrug, PriorDrugWashout, DrugInDateRange",
+    "summariseDiscontinuationAsSurvival",
+    "add* single-metric functions (covered via addDrugUtilisation)",
+    "table*/plot* functions (presentation; Phase 6)",
+    "patternTable"
+  ],
+  "generated_data": {
+    "generator": "DrugUtilisation::mockDrugUtilisation",
+    "arguments": {
+      "numberIndividuals": 1000,
+      "source": "duckdb"
+    },
+    "seed": 123,
+    "note": "the seed argument is deprecated upstream; set.seed() before generation is used on both sides",
+    "verification": "person, observation_period, drug_exposure, condition_occurrence and cohorts compared before results"
+  },
+  "backend": "duckdb (mockDrugUtilisation)",
+  "parameters": {
+    "seed": 123,
+    "n": 1000,
+    "ingredients": [
+      "acetaminophen",
+      "metformin"
+    ],
+    "ingredient": "acetaminophen",
+    "ingredient_id": 1125315,
+    "gap_era": 30,
+    "indication_window": [
+      -30,
+      0
+    ],
+    "treatment_windows": [
+      [
+        0,
+        30
+      ],
+      [
+        31,
+        365
+      ]
+    ],
+    "follow_up_days": 365,
+    "restart_follow_up": [
+      180,
+      365
+    ],
+    "input_tables": [
+      "person",
+      "observation_period",
+      "drug_exposure",
+      "condition_occurrence",
+      "drug_strength",
+      "cohort1"
+    ]
+  },
+  "reference_repeats": 2,
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"
+  },
+  "results": {
+    "input_person": {
+      "ordered": false
+    },
+    "input_observation_period": {
+      "ordered": false
+    },
+    "input_drug_exposure": {
+      "ordered": false
+    },
+    "input_condition_occurrence": {
+      "ordered": false
+    },
+    "input_drug_strength": {
+      "ordered": false
+    },
+    "input_cohort1": {
+      "ordered": false
+    },
+    "ingredient_cohorts": {
+      "ordered": false
+    },
+    "acetaminophen_cohort": {
+      "ordered": false
+    },
+    "patient_metrics": {
+      "ordered": false
+    },
+    "utilisation": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "indication": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "treatment": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "ppc": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "restart": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "dose_coverage": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    }
+  }
+}

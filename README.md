@@ -23,14 +23,25 @@ for the architecture decisions.
 
 ```bash
 python -m pip install -e ".[test]"
-export RPY2_CFFI_MODE=ABI        # use rpy2's ABI mode if API mode is unavailable
 omopbridge doctor                # or: python -m omopbridge doctor [--json] [--r-home DIR] [--network]
 ```
+
+**`RPY2_CFFI_MODE`.** Leave it unset: rpy2 tries its API mode and falls back to ABI mode
+by itself. Set `RPY2_CFFI_MODE=ABI` before starting Python only if R fails to start and
+`omopbridge doctor` recommends it. When rpy2 falls back by itself, it prints a harmless
+"Error importing in API mode" note that includes your environment's path; setting the
+variable removes it. This is the canonical guidance; the other documents refer here.
 
 `omopbridge doctor` checks Python, rpy2, the R installations it can find, the selected R
 and whether its architecture matches Python, library paths, R installer tooling, a real
 C compile-and-link probe, git/make, and that rpy2 can start R. It prints a fix for each
 problem and exits with code 1 on errors.
+
+**R console output.** R's `message()`, warnings and `cat()` output (for example,
+package progress messages) are written verbatim to Python's `sys.stderr` and
+`sys.stdout`. They are not suppressed, and rpy2's "R callback write-console:"
+logging prefix is not added. To get rpy2's default handling back, set
+`OMOPBRIDGE_R_CONSOLE=rpy2` or call `configure().set_console("rpy2")`.
 
 ## Usage
 
@@ -53,7 +64,8 @@ stats["t.test"]                                                  # exact R name
 import_package("mypkg", lib_loc=["/path/to/library"])           # any installed package
 ```
 
-Run the plan's acceptance contract with `python examples/universal_loader.py`.
+The plan's universal-loader acceptance contract is covered by `tests/test_universal.py`. For a
+guided tour, start with [`examples/01_getting_started.ipynb`](examples/README.md).
 
 ### Installing packages, versions and environments
 
@@ -148,6 +160,38 @@ are UTC), NumPy arrays→vectors/matrices, pandas DataFrame/Series→`data.frame
 Use `r.vector(values, "integer64")` for exact 64-bit integers, and
 `r.vector(values, kind)` / `r.na(kind)` for typed vectors and typed NA.
 
+Exactness rules for text, numbers and timestamps:
+- NumPy byte strings (`S` dtype) are decoded as strict UTF-8; invalid bytes raise
+  `ConversionError`. Python `bytes` objects are not converted.
+- Strings containing a NUL character raise `ConversionError` (R would silently truncate
+  them).
+- Numbers a double cannot hold exactly, such as `Fraction(1, 3)` or a wider
+  `longdouble`, raise `ConversionError` instead of being rounded.
+- R POSIXct is a double (about 0.24 µs resolution at current dates). NumPy and pandas
+  timestamps become the nearest double; finer units are no longer truncated to µs.
+- R → pandas/NumPy gives the exact value of the R double, to the nanosecond, within
+  1677–2262 (µs outside), and converting that back gives the identical double. This is an
+  exact round trip of the **R double**, not preservation of an arbitrary original
+  nanosecond timestamp: a pandas/NumPy value that falls between two doubles comes back as
+  the nearest one.
+- R → Python `datetime` rounds to the nearest µs, because Python's `datetime` resolution
+  is µs.
+- Fractional R Dates are floored, as R's own `format()` does.
+
+Missing values and representation limits that remain by design:
+- NumPy and pandas `float64` hold no NA: R `NA_real_` and `NaN` both become `NaN`. The
+  native converter keeps them apart (`None` / `nan`).
+- NumPy complex arrays have no NA: complex NA becomes `nan+nanj`.
+- NumPy integer, logical and integer64 arrays cannot hold NA: conversion raises; use the
+  pandas converter (nullable `Int32`, `boolean`, `Int64`).
+- A Python list that contains `None` is heterogeneous and becomes an R list. Use
+  `r.vector(values, kind)`, `r.na(kind)` or a nullable pandas Series for typed NA.
+- pandas has no date dtype: a `Date` column returns from pandas to R as POSIXct at UTC
+  midnight. Python `date` objects become `Date`.
+- Every tested conversion, with its status, guarantees and test, is listed in
+  [docs/conversion-compatibility.md](docs/conversion-compatibility.md), generated from the
+  executable contract in `tests/conversion_contract.py`.
+
 R → Python: call results that are plain, NA-free, attribute-free vectors become Python
 values. Everything else stays an `RObject`. `obj.to_python()` converts explicitly:
 `native` (NA→`None`, NaN stays `nan`, exact integer64, dates, aware datetimes),
@@ -158,6 +202,16 @@ rules can be added with `register_converter`. The full policy is in
 `RObject` exposes `classes`, `r_class`, `typeof`, `names`, `dim`, `attr()`, `slot()`,
 `obj["name"]` / `obj[i]` (0-based) element access, `len()`, `str()` (R's printed form),
 `np.asarray(obj)`, and `rpy2` (the underlying rpy2 object).
+
+### Data frames, tibbles and lazy tables
+
+`obj.to_python()` converts a data frame to `{column: list}`, which is the default
+`native` converter. `obj.to_pandas()` returns a pandas DataFrame for any in-memory R
+data frame, including tibbles and subclasses such as `omop_table`, `cohort_table` and
+`summarised_result`. Lazy database tables (`obj.is_lazy_table`, e.g. dbplyr or
+CDMConnector) are never collected implicitly. Summarise them in the database, then
+collect explicitly: `dplyr.collect(dplyr.count(tbl)).to_pandas()`. Phase 5 validation
+status and plan: [docs/phase5-plan.md](docs/phase5-plan.md).
 
 ### Metadata for applications
 
@@ -212,7 +266,9 @@ restore:
 - refuses R's system, site and user libraries;
 - rebuilds local packages only from sources whose sha256 matches;
 - refuses packages of unknown origin unless you pass `allow_unverified=True` or
-  `local_sources=`;
+  `local_sources=`. For a lockfile-designated local package, `allow_unverified=True`
+  accepts a **missing or malformed** checksum only; a recorded checksum that does not match
+  the source is always refused, with or without `allow_unverified`;
 - then compares every version and Git commit with the lock and raises
   `PackageVersionError` on any difference.
 
@@ -220,12 +276,130 @@ Credentials are never written. renv runs with a private cache, so your renv cach
 libraries are not touched. CLI: `omopbridge lock LIB OUT`, `omopbridge restore LOCK LIB`. See
 [ADR 0008](docs/decisions/0008-provenance-lockfiles-restore.md).
 
+### Database workflows (DuckDB, PostgreSQL)
+
+Connections, CDM references and lazy tables are native R handles. Pass them between
+DBI, dplyr, dbplyr, CDMConnector and omopgenerics as you would in R. Queries run in
+the database. Only what you `collect` explicitly comes into Python:
+
+```python
+from omopbridge import import_package, r
+DBI, duckdb, dplyr, cc = (import_package(p) for p in ("DBI", "duckdb", "dplyr", "CDMConnector"))
+con = DBI.dbConnect(duckdb.duckdb(), dbdir="study.duckdb")
+cdm = cc.cdmFromCon(con, cdmSchema="main", writeSchema="results")
+q = dplyr.count(dplyr.filter(cdm["person"], r.expr("year_of_birth >= 1950")),
+                r.expr("gender_concept_id"))
+q.is_lazy_table                     # True: nothing has run yet
+dplyr.collect(q).to_pandas()        # runs once in the database; a few rows cross over
+```
+
+R functions can be passed as arguments, for example `base.lapply(df, base["class"])`.
+Note that omopgenerics turns `arrange()` on lazy CDM tables into a window order
+without an SQL `ORDER BY`. This is upstream behaviour: sort after collecting if order
+matters.
+
+### Behaviour that follows R: common surprises
+
+OMOPBridge returns what R returns. It never "corrects" a result into something native
+R wouldn't produce, because that would break the equivalence with native R that the
+validation framework checks (ADR 0009). Some R behaviour surprises Python users. Each
+case below gives the reason, where OMOPBridge handles it, and what to do.
+
+**1. Database counts and 64-bit integers arrive as doubles (`2694.0`).**
+- *Why:* SQL `COUNT(*)` and other `BIGINT` columns are 64-bit integers, but R's own
+  `integer` type is 32-bit. Each R database driver decides how to represent `BIGINT`.
+  DuckDB's R driver defaults to `bigint = "numeric"`, a double. Native R gets the same
+  double: `DBI::dbGetQuery(con, "SELECT COUNT(*) AS n")` returns `n: num`.
+- *In OMOPBridge:* conversion keeps the type R chose. An R double becomes a Python
+  `float` or pandas `float64`. `bit64::integer64` converts exactly, to Python `int` in
+  `_int64_values` and to pandas `Int64` in `_pandas_column`
+  ([conversion.py](omopbridge/conversion.py#L458)). Doubles are exact up to 2^53, so
+  everyday counts are not affected.
+- *What to do:* connect with `bigint="integer64"` when values must be exact 64-bit
+  integers (identifiers, very large counts):
+  `DBI.dbConnect(duckdb.duckdb(), dbdir=..., bigint="integer64")`. RPostgres has the
+  same argument.
+
+**2. A Python `int` becomes an R `integer`, but R's literal `1` is a double.**
+- *Why:* in R, `1` is a double and `1L` is an integer. Some packages store an argument
+  as given, so a result column can be `integer` from Python but `numeric` from R. Phase
+  5C found this with TreatmentPatterns' `analysisId`.
+- *In OMOPBridge:* `_integers` maps Python ints to R integers when they fit in 32 bits,
+  and to exact doubles otherwise ([conversion.py](omopbridge/conversion.py#L195)).
+  Integers beyond 2^53 are rejected with `IntegerOverflowError` rather than rounded
+  (`_overflow`, [conversion.py](omopbridge/conversion.py#L102)).
+- *What to do:* pass `1.0` where R code writes `1`, and use `r.vector(values,
+  "integer64")` for 64-bit integers.
+
+**3. Some results stay R objects instead of becoming Python values.**
+- *Why:* results with attributes (names, classes, dimensions) or with NA have no
+  lossless plain-Python form. Examples are `quantile()` output, `t.test(...)["p.value"]`
+  and factors.
+- *In OMOPBridge:* `from_r` converts a call result automatically only if it is a plain,
+  attribute-free, NA-free vector ([conversion.py](omopbridge/conversion.py#L436)).
+  Everything else is returned as an `RObject`.
+- *What to do:* call `.to_python()` or `.to_pandas()` explicitly.
+
+**4. Keyword arguments that reach R's `...` are passed unchanged.**
+- *Why:* R functions such as `data.frame(..., check.names = TRUE)` treat any unmatched
+  name in `...` as data. Through `...`, `check_names=False` creates a column called
+  `check_names` instead of setting `check.names`.
+- *In OMOPBridge:* `RFunction._resolve_keyword` maps snake_case keywords to formal
+  arguments and S3-method arguments. It deliberately forwards unknown names through
+  `...` unchanged, as R would ([package.py](omopbridge/package.py#L267), line 295).
+- *What to do:* pass dotted R names exactly: `**{"check.names": False}`.
+
+**5. Lazy database tables are never collected implicitly.**
+- *Why:* a `tbl_lazy` is a query, not data. Collecting it implicitly could pull a
+  whole table out of the database.
+- *In OMOPBridge:* `RObject.is_lazy_table` ([objects.py](omopbridge/objects.py#L129)),
+  and `to_pandas()` / `to_python()` raise `ConversionError` for lazy tables
+  ([conversion.py](omopbridge/conversion.py#L698)).
+- *What to do:* reduce the query in the database first, then
+  `dplyr.collect(query).to_pandas()`.
+
+**6. Package datasets are not exports.**
+- *Why:* R packages ship example data (`mtcars`, `GiBleed` files) as *lazy data*, not
+  functions. So `datasets.mtcars` raises `ExportNotFoundError`.
+- *In OMOPBridge:* `Package.list_datasets()` and `Package.dataset(name)` load them
+  without attaching anything ([package.py](omopbridge/package.py#L152)).
+- *What to do:* `import_package("datasets").dataset("mtcars")`.
+
+**7. Dates outside pandas' nanosecond range use second precision.**
+- *Why:* pandas' default `datetime64[ns]` covers only the years 1677 to 2262. OMOP data
+  and mocks can contain earlier or later dates, for example year 1 in DrugUtilisation's
+  mock.
+- *In OMOPBridge:* `_datetime_unit` keeps `datetime64[ns]` when every value fits, and
+  otherwise switches the whole column to `datetime64[s]`, exactly, with no overflow
+  ([conversion.py](omopbridge/conversion.py#L612)).
+- *What to do:* nothing. Expect `datetime64[s]` columns when such dates occur.
+
+**8. An empty Python list becomes an R `list()`, not a typed vector.**
+- *Why:* an empty Python list has no element type to infer.
+- *In OMOPBridge:* `_sequence` returns `list()` for `[]`
+  ([conversion.py](omopbridge/conversion.py#L205)).
+- *What to do:* `r.vector([], "character")`, or another kind, when R expects a typed
+  empty vector.
+
+**9. Lists of vectors need an R list, not a vector.**
+- *Why:* arguments such as `strata = list("sex")` expect an R list. A Python list of
+  strings becomes a character vector, as `_sequence` maps homogeneous lists to typed
+  vectors.
+- *What to do:* `r.vector(["sex"], "list")`.
+
+**10. R syntax without a Python equivalent yet.**
+- `cdm$x <- value`: use `cdm = base["[[<-"](cdm, "x", value)`.
+- `plot + layer`: use `base["+"](plot, layer)`.
+- Calling an anonymous R function created with `r.eval("function(...) ...")`.
+
+These are generic gaps, recorded in the
+[roadmap](docs/phase5-plan.md#future-generic-interoperability-improvements).
+
 ## Tests
 
 ```bash
 source .venv/bin/activate
-export RPY2_CFFI_MODE=ABI
-python -m pytest -v
+python -m pytest -v        # RPY2_CFFI_MODE: see "Prerequisites and install"
 ```
 
 Network integration tests download from CRAN, GitHub, GitLab, R-universe and
@@ -235,6 +409,40 @@ Bioconductor into temporary libraries. They are skipped by default; run them wit
 OMOPBRIDGE_NETWORK_TESTS=1 python -m pytest -v -m network
 ```
 
+Phase 5 OMOP tests (markers `omop`, `database`, `equivalence`) compare OMOPBridge with
+native R. They need the OMOP R packages and the GiBleed dataset, cached in
+`~/.omopbridge/data` or `$OMOPBRIDGE_OMOP_DATA`, or downloaded when
+`OMOPBRIDGE_NETWORK_TESTS=1`. When they can't run, they skip and say why. On a
+mismatch, both outputs are kept in `validation-results/` (ADR 0009).
+
+Formal native-R comparisons use the validation framework in `validation/`. Run them
+with `python -m validation.runner <benchmark>`, and render the results with
+`examples/validation-report.qmd`. It also explains how to add a package benchmark
+(`validation/README.md`). Statuses are exact, equivalent, failed, skipped or not
+validated. Datasets are verified against pinned checksums.
+
+Performance and scalability benchmarks (Phase 5E) use the same framework and are
+never part of the library: `python -m validation.performance --quick --generate`.
+They compare native R and OMOPBridge in fresh processes on identical generated DuckDB
+datasets, from GiBleed up to 1M persons (10M optional). Timings are reported only for
+workflows whose outputs pass the equivalence gate, as medians with IQRs and bootstrap
+intervals. See [ADR 0010](docs/decisions/0010-performance-methodology.md), and
+[docs/reproducing.md §7](docs/reproducing.md) for larger machines and WSL2.
+
+PostgreSQL tests run only against a disposable server you start and name explicitly.
+They are never installed or started automatically:
+
+```bash
+docker run --rm -d --name omb-pg -e POSTGRES_PASSWORD=omb -p 55432:5432 postgres:16
+OMOPBRIDGE_POSTGRES_URL=postgresql://postgres:omb@localhost:55432/postgres \
+  python -m pytest -v tests/test_omop_5b.py -k postgres
+docker stop omb-pg            # removes the container (--rm)
+```
+
+The tests create uniquely named `omb_*` schemas and drop them. Credentials are passed
+through libpq `PG*` variables and never written to logs or reports. Without the
+variable, the test reports PostgreSQL as **not validated**.
+
 All installation tests use temporary libraries, and a guard checks that the user's and
 the system's R libraries are unchanged. The suite compares results with native R (`Rscript`). It installs an unregistered
 fixture package (S3/S4, variadic arguments, alias collisions) into a temporary library, and
@@ -242,7 +450,7 @@ runs the first-release workflow in a subprocess where no OMOP package is install
 covers base/stats/utils, dplyr, tibble, survival, Matrix, ggplot2 and bit64. Those
 packages must be installed in R for their tests.
 
-## Scope and known limitations (0.1)
+## Scope and known limitations (0.1, through Phase 5F)
 
 - Included: runtime discovery and diagnostics, installed-package loading (with `lib_loc`),
   export and function discovery, signatures, Rd help, package datasets, alias and argument
@@ -253,17 +461,33 @@ packages must be installed in R for their tests.
   provenance labels and JSON export, argument-name validation, snapshots and compatibility
   reports, origin-checked reuse of installed copies, renv lockfiles with exact restore
   (phase 4).
+- Phase 5 (OMOP validation, performance and reproducibility) is complete through 5F:
+  native-R equivalence benchmarks for ten OMOP analytical packages, a performance and
+  scalability framework, and reproducibility manifests and lockfiles. Phase 5G (backend
+  abstraction) is approved but **not implemented**; `RObject.native` is pending. See
+  [docs/phase5-plan.md](docs/phase5-plan.md), whose status table is canonical.
 - Deferred to later phases: metadata caching and Python stub generation, return-class and
-  output-capability metadata; OMOP specialisations (phase 5); plot, widget and file artefacts
-  (phase 6); Shiny and reports (phases 7–9); worker processes for running several R or
-  package versions at once (phase 10); SciPy/Arrow interchange.
+  output-capability metadata; plot, widget and file artefacts (phase 6); Shiny and
+  reports (phases 7–9); worker processes for running several R or package versions at
+  once (phase 10); SciPy/Arrow interchange.
 - Installation limits: specific CRAN versions are built from source, so packages with
   compiled code need a working toolchain (check `build_tools` in the doctor). pak always
   needs that toolchain, even for pure-R packages. GitLab subgroups and private hosts work
   through `host=` but are not tested. R installations are only discovered, never
   installed or managed.
-- One embedded R per process. Calls are serialised, not parallel. Do not fork after
-  initialisation. Use separate processes for different R or package versions.
+- **Threading and processes.** There is one embedded R per process.
+  - Every R interaction through OMOPBridge runs under one process-wide re-entrant lock,
+    shared with rpy2: calls, result conversion, element access and vector construction.
+  - Threads are therefore **serialised, not parallel**. The guarantee is tested,
+    serialised multithreaded access under this runtime model. It is not thread safety of R
+    itself, and it covers only interactions made through OMOPBridge's API.
+  - `RObject` handles are released under that lock, or deferred until the lock is free.
+  - Raw rpy2 objects obtained through `.rpy2` are not covered, because rpy2 releases
+    them on any thread.
+  - Do not fork after R has started. A forked child gets `RuntimeStateError`, even when it
+    forked from inside an active session, and never releases inherited R objects.
+  - For parallel work, or different R or package versions, use separate processes
+    (`multiprocessing` with `spawn`). See the `Runtime` docstring.
 - Not converted automatically: sparse matrices (they stay as `Matrix` objects), difftime,
   timedelta and complex nested structures. Unsupported conversions raise `ConversionError`.
 - Restore needs the original sources (repositories, Git remotes, local archives) to be

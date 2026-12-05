@@ -14,6 +14,34 @@ class RObject:
 
     __slots__ = ("_value", "_runtime", "_expression", "_info")
 
+    def __del__(self) -> None:
+        """Release the R handle under the R lock (rpy2 itself releases without one).
+
+        If another thread holds the lock, the handle is queued on the runtime and released
+        when that thread's outermost session exits (or here, if the lock was released
+        meanwhile). In a forked child the handle is never released
+        (the child must not touch the parent's R). Never raises (finalizer)."""
+        try:
+            value, rt = self._value, self._runtime
+            lock = getattr(rt, "lock", None)
+            if lock is None or value is None:
+                return
+            import os
+            if os.getpid() != rt.pid:
+                rt._pending.append(value)      # inherited handle: never released in the child
+            elif lock.acquire(blocking=False):
+                try:
+                    self._value = None
+                    del value                  # last reference dropped here, under the lock
+                finally:
+                    lock.release()
+            else:
+                rt._pending.append(value)      # another thread is in R: release later
+                del value
+                rt._release_late_deferrals()   # in case that thread released the lock meanwhile
+        except Exception:                      # interpreter shutdown, partially built objects
+            pass
+
     def __init__(self, value: Any, runtime: Any, *, expression: bool = False):
         self._value = value
         self._runtime = runtime
@@ -72,13 +100,13 @@ class RObject:
         """Return an attribute (preserved as RObject, or None if absent)."""
         from .conversion import wrap
         rt = self._runtime
-        return wrap(rt.run("attribute", rt.check_owned(self), rt.ro.StrVector([name])), rt)
+        return wrap(rt.run("attribute", rt.check_owned(self), rt.strs([name])), rt)
 
     def slot(self, name: str) -> Any:
         """Return an S4 slot (preserved as RObject)."""
         from .conversion import wrap
         rt = self._runtime
-        return wrap(rt.run("slot", rt.check_owned(self), rt.ro.StrVector([name])), rt)
+        return wrap(rt.run("slot", rt.check_owned(self), rt.strs([name])), rt)
 
     @property
     def slot_names(self) -> List[str]:
@@ -97,20 +125,21 @@ class RObject:
         from .runtime import plain
         rt = self._runtime
         if isinstance(key, str):
-            r_key = rt.ro.StrVector([key])
+            r_key = rt.strs([key])
         elif isinstance(key, int) and not isinstance(key, bool):
             n = len(self)
             index = key + n if key < 0 else key
             if not 0 <= index < n:
                 raise IndexError(f"index {key} out of range for R object of length {n}")
-            r_key = rt.ro.IntVector([index + 1])
+            r_key = rt.ints([index + 1])
         else:
             raise TypeError("RObject keys must be str (name) or int (0-based position)")
-        res = rt.run("element", rt.check_owned(self), r_key)
-        fields = dict(zip(res.names, res))
-        if not plain(fields["found"]):
-            raise KeyError(key) if isinstance(key, str) else IndexError(key)
-        return wrap(fields.get("value", rt.ri.NULL), rt)
+        with rt.session():   # the result record is R memory: read it under the R lock
+            res = rt.run("element", rt.check_owned(self), r_key)
+            fields = dict(zip(res.names, res))
+            if not plain(fields["found"]):
+                raise KeyError(key) if isinstance(key, str) else IndexError(key)
+            return wrap(fields.get("value", rt.ri.NULL), rt)
 
     def __iter__(self) -> Iterator[Any]:
         for i in range(len(self)):
@@ -124,6 +153,32 @@ class RObject:
         """Convert explicitly: converter=None/'native', 'numpy' or 'pandas'."""
         from .conversion import to_python
         return to_python(self, converter)
+
+    @property
+    def is_lazy_table(self) -> bool:
+        """True for lazy (database-backed) tables (``tbl_lazy``, e.g. dbplyr/CDMConnector).
+
+        Their rows live in the database; nothing here queries or collects them.
+        """
+        return "tbl_lazy" in self.classes
+
+    def to_pandas(self) -> Any:
+        """Convert an in-memory R data frame (incl. tibbles and subclasses) to pandas.
+
+        Same as ``to_python(converter="pandas")`` for data frames. Lazy database
+        tables are never collected implicitly: collect them explicitly in R first
+        (e.g. ``dplyr.collect(tbl)``), which makes the materialisation visible.
+        """
+        from .exceptions import ConversionError
+        if self.is_lazy_table:
+            raise ConversionError(
+                f"lazy database table (classes {self.classes}) is not materialised automatically; "
+                "collect it explicitly, e.g. dplyr.collect(tbl).to_pandas(), ideally after "
+                "filtering/summarising in the database")
+        if "data.frame" not in self.classes:
+            raise ConversionError(f"to_pandas() needs an R data.frame; got classes {self.classes}. "
+                                  "Use to_python(converter='pandas') for vectors")
+        return self.to_python(converter="pandas")
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> Any:
         arr = self.to_python(converter="numpy")

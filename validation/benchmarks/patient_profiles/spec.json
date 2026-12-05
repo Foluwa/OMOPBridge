@@ -1,0 +1,31 @@
+{
+  "name": "patient_profiles",
+  "description": "PatientProfiles on GiBleed (DuckDB): demographics, prior/future observation, age groups, cohort, table and concept intersections, observation status, date of birth, and summariseResult with grouping and sex strata.",
+  "packages": ["PatientProfiles", "CDMConnector", "omock", "omopgenerics", "dplyr", "duckdb"],
+  "functions": ["PatientProfiles::addDemographics", "PatientProfiles::addCohortIntersectFlag",
+                "PatientProfiles::addCohortIntersectCount", "PatientProfiles::addTableIntersectCount",
+                "PatientProfiles::addConceptIntersectFlag", "PatientProfiles::addInObservation",
+                "PatientProfiles::addDateOfBirth", "PatientProfiles::summariseResult",
+                "CDMConnector::generateConceptCohortSet"],
+  "untested": ["addDeath* (GiBleed has no death records)", "addCohortName", "addCdmName",
+               "addCategories", "addConceptIntersectDays/Date", "addTableIntersectField",
+               "addObservationPeriodId", "filterInObservation", "mockPatientProfiles",
+               "variableTypes / availableEstimates"],
+  "dataset": "GiBleed",
+  "backend": "duckdb (in-memory copy created by omock::mockCdmFromDataset)",
+  "parameters": {"concepts": {"gi_bleed": 192671, "osteoarthritis": 80180},
+                 "acetaminophen": 1127433,
+                 "age_group": [[0, 17], [18, 64], [65, 150]],
+                 "input_tables": ["person", "observation_period", "condition_occurrence",
+                                  "drug_exposure", "visit_occurrence"]},
+  "tz": "UTC", "locale": "C",
+  "default_tolerance": {"rtol": 1e-12, "atol": 0.0,
+                        "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"},
+  "results": {
+    "input_person": {"ordered": false}, "input_observation_period": {"ordered": false},
+    "input_condition_occurrence": {"ordered": false}, "input_drug_exposure": {"ordered": false},
+    "input_visit_occurrence": {"ordered": false},
+    "cohort_members": {"ordered": false}, "cohort_attrition": {"ordered": false},
+    "profiles": {"ordered": false}, "summary": {"ordered": false}
+  }
+}

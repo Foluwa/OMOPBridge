@@ -1,0 +1,95 @@
+# Conversion compatibility contract and core suites.
+#
+# AUTOMATIC EXECUTION IS TEMPORARILY DISABLED: manual dispatch only, until a separate
+# approval. Re-enable by restoring these triggers:
+#   pull_request:
+#   push:
+#     branches: [main]
+#
+# Runs OMOPBridge's public conversion contract plus the core conversion, precision and
+# runtime-safety suites. No OMOP packages, databases servers or network access are used
+# while the tests run: R packages are installed beforehand, in their own step.
+# Scalability and performance benchmarks are NOT run here (see extended.yml).
+name: conversion
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }} · ${{ matrix.deps }}
+    runs-on: ${{ matrix.os }}
+    # The "minimum" row checks the declared lower bounds; it is reported, and only claimed
+    # as supported once it has passed.
+    continue-on-error: ${{ matrix.deps == 'minimum' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.12", deps: current}
+          - {os: macos-latest,  python: "3.12", deps: current}
+          - {os: ubuntu-latest, python: "3.9",  deps: minimum}
+    env:
+      RPY2_CFFI_MODE: ABI           # canonical mode (README): no compiler needed for rpy2
+      OMOPBRIDGE_CONVERSION_OUTCOMES: conversion-outcomes.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - name: Install R packages used by optional contract cases
+        run: |
+          Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics"))'
+          Rscript -e 'for (p in c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics")) stopifnot(requireNamespace(p, quietly = TRUE))'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install OMOPBridge (current dependencies)
+        if: matrix.deps == 'current'
+        run: python -m pip install -e ".[test]"
+
+      - name: Install OMOPBridge (minimum declared dependencies)
+        if: matrix.deps == 'minimum'
+        run: python -m pip install -e . "rpy2==3.5.*" "pandas==1.3.*" "numpy==1.21.*" "pytest>=7"
+
+      - name: Versions
+        run: |
+          R --version | head -1
+          python -c "import sys, numpy, pandas, rpy2; print(sys.version); print('numpy', numpy.__version__, 'pandas', pandas.__version__, 'rpy2', rpy2.__version__)"
+
+      - name: Universal core (original suite)
+        run: python -m pytest tests/test_core.py tests/test_universal.py -rs --junitxml=junit-core.xml
+
+      - name: Conversion contract (public API, backend independent)
+        if: always()
+        run: python -m pytest tests/test_conversion_contract.py -rs --junitxml=junit-contract.xml
+
+      - name: Conversion and precision suites
+        if: always()
+        run: python -m pytest tests/test_conversion.py tests/test_conversion_precision.py -rs --junitxml=junit-conversion.xml
+
+      - name: Backend-specific runtime safety (rpy2)
+        if: always()
+        run: python -m pytest tests/test_runtime_safety.py -rs --junitxml=junit-runtime.xml
+
+      - name: Compatibility report
+        if: always()
+        run: python tests/conversion_contract.py --report conversion-compatibility.json --outcomes conversion-outcomes.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conversion-${{ matrix.os }}-py${{ matrix.python }}-${{ matrix.deps }}
+          path: |
+            junit-*.xml
+            conversion-compatibility.json
+            conversion-outcomes.json
+          if-no-files-found: warn

@@ -1,0 +1,259 @@
+{
+  "name": "omop_sketch",
+  "description": "OmopSketch database characterisation of GiBleed (DuckDB), following the exploratory notebook: snapshot, person demographics, observation periods, clinical records, missing data, concept counts and top concepts, yearly and quarterly trends, comprehensive databaseCharacteristics, table-ready outputs and concept-display widget data. A deterministic fixture (GiBleed with every 10th condition record's standard concept and every 7th record's source concept set to 0) gives non-empty 'missing standard' and 'missing source' displays and zero-count results. On unmodified GiBleed both displays are empty in native R, because every condition record has a standard and a source concept.",
+  "packages": [
+    "OmopSketch",
+    "omopgenerics",
+    "omock",
+    "duckdb",
+    "jsonlite"
+  ],
+  "functions": [
+    "OmopSketch::summariseOmopSnapshot",
+    "OmopSketch::tableOmopSnapshot",
+    "OmopSketch::summarisePerson",
+    "OmopSketch::tablePerson",
+    "OmopSketch::summariseObservationPeriod",
+    "OmopSketch::tableObservationPeriod",
+    "OmopSketch::summariseClinicalRecords",
+    "OmopSketch::tableClinicalRecords",
+    "OmopSketch::summariseMissingData",
+    "OmopSketch::tableMissingData",
+    "OmopSketch::summariseConceptIdCounts",
+    "OmopSketch::tableTopConceptCounts",
+    "OmopSketch::tableConceptIdCounts",
+    "OmopSketch::summariseTrend",
+    "OmopSketch::tableTrend",
+    "OmopSketch::databaseCharacteristics",
+    "OmopSketch::plotPerson (execution only)",
+    "OmopSketch::plotObservationPeriod (execution only)",
+    "OmopSketch::plotTrend (execution only)",
+    "omopgenerics::insertTable"
+  ],
+  "untested": [
+    "plot* output equivalence (ggplot; Phase 6)",
+    "plotly::ggplotly interactive widgets (execution only in the notebook)",
+    "shinyCharacteristics (Shiny is out of scope)",
+    "summariseInObservation / summariseRecordCount (deprecated aliases)",
+    "mockOmopSketch (deprecated)",
+    "tableConceptIdCounts type='datatable'",
+    "deprecated summariseClinicalRecords arguments used in the notebook (inObservation, standardConcept, sourceVocabulary, domainId, typeConcept)"
+  ],
+  "dataset": "GiBleed",
+  "generated_data": {
+    "generator": "GiBleed condition_occurrence with condition_concept_id set to 0 where condition_occurrence_id %% 10 == 0 and condition_source_concept_id set to 0 where condition_occurrence_id %% 7 == 0",
+    "seed": null,
+    "note": "deterministic fixture built on both sides through the same R calls; recorded as fixture_input_condition_occurrence",
+    "verification": "fixture table compared before fixture results"
+  },
+  "backend": "duckdb (in-memory copy created by omock::mockCdmFromDataset)",
+  "parameters": {
+    "clinical_tables": [
+      "condition_occurrence",
+      "drug_exposure",
+      "visit_occurrence"
+    ],
+    "missing_tables": [
+      "person",
+      "condition_occurrence",
+      "drug_exposure",
+      "visit_occurrence"
+    ],
+    "concept_tables": [
+      "condition_occurrence",
+      "drug_exposure"
+    ],
+    "display_modes": [
+      "overall",
+      "standard",
+      "source",
+      "missing standard",
+      "missing source"
+    ],
+    "age_group": {
+      "0-64": [
+        0,
+        64
+      ],
+      "65+": [
+        65,
+        150
+      ]
+    },
+    "input_tables": [
+      "person",
+      "observation_period",
+      "condition_occurrence",
+      "drug_exposure",
+      "visit_occurrence",
+      "concept"
+    ]
+  },
+  "reference_repeats": 2,
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"
+  },
+  "results": {
+    "input_person": {
+      "ordered": false
+    },
+    "input_observation_period": {
+      "ordered": false
+    },
+    "input_condition_occurrence": {
+      "ordered": false
+    },
+    "input_drug_exposure": {
+      "ordered": false
+    },
+    "input_visit_occurrence": {
+      "ordered": false
+    },
+    "input_concept": {
+      "ordered": false
+    },
+    "fixture_input_condition_occurrence": {
+      "ordered": false
+    },
+    "snapshot": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "person": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "observation_period": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "clinical_records": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "missing_data": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "concept_counts": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "trend_yearly": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "trend_quarterly": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "characterisation": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "fixture_concept_counts": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "fixture_missing_data": {
+      "ordered": false,
+      "numeric_text": {
+        "column": "estimate_value",
+        "type_column": "estimate_type",
+        "types": [
+          "numeric",
+          "percentage",
+          "proportion"
+        ]
+      }
+    },
+    "trend_yearly_table": {
+      "ordered": false,
+      "note": "row order differs between two native R runs (observed 2026-12-04), so rows are matched as a multiset"
+    }
+  }
+}

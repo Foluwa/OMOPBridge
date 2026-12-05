@@ -21,7 +21,9 @@ from omopbridge.environment import (default_r_home, installed_packages, package_
                                     r_installation, read_provenance)
 
 ROOT = Path(__file__).resolve().parents[1]
-FAKE_TOKEN = "ghp_phase4FakeTokenNeverStored0123456789"
+# Built at runtime so the source never contains a GitHub-format token literal (which secret
+# scanners and push protection would flag); the value is fake and never stored.
+FAKE_TOKEN = "ghp" + "_" + "phase4FakeTokenNeverStored" + "0123456789"
 
 
 def _snapshot_dir(lib):
@@ -390,3 +392,56 @@ def test_cli_metadata_compare_lock_restore(cfix_libs, locked, tmp_path):
     assert out.returncode == 0 and "locked 3 package(s)" in out.stdout
     bad = cli("restore", locked["path"], r_installation(default_r_home()).system_library)
     assert bad.returncode == 1 and "isolated library" in bad.stderr
+
+
+# -- pre-5G remediation A4: local restores need a verified checksum ---------------------------
+def _local_only(doc, **lfix_changes):
+    """The lockfile restricted to the local package lfix, with its entry modified."""
+    d = json.loads(json.dumps(doc))
+    d["packages"] = {"lfix": dict(d["packages"]["lfix"], **lfix_changes)}
+    d["renv"]["Packages"] = {"lfix": d["renv"]["Packages"]["lfix"]}
+    for key in list(d["packages"]["lfix"]):
+        if lfix_changes.get(key, "") is None:
+            del d["packages"]["lfix"][key]
+    return d
+
+
+@pytest.mark.parametrize("change, label", [({"sha256": None}, "missing"), ({"sha256": "not-a-hash"}, "invalid"),
+                                           ({"sha256": "A" * 64}, "uppercase/invalid")])
+def test_local_restore_refuses_missing_or_invalid_checksums_before_building(locked, tmp_path, change, label):
+    target = tmp_path / "target"
+    with pytest.raises(PackageVersionError, match="no valid sha256"):
+        restore(_local_only(locked["doc"], **change), target, local_sources={"lfix": locked["tar"]})
+    assert not any(target.glob("*/DESCRIPTION")), f"{label}: something was installed before the check"
+
+
+def test_local_restore_refuses_a_modified_archive(locked, tmp_path):
+    import shutil
+    import tarfile
+    work = tmp_path / "mod"
+    with tarfile.open(locked["tar"]) as tf:
+        tf.extractall(work)
+    (work / "lfix" / "R" / "code.R").write_text('lfix_version <- function() "tampered"\n')
+    modified = tmp_path / locked["tar"].name
+    with tarfile.open(modified, "w:gz") as tf:
+        tf.add(work / "lfix", arcname="lfix")
+    with pytest.raises(PackageVersionError, match="sha256 differs"):
+        restore(_local_only(locked["doc"]), tmp_path / "t", local_sources={"lfix": modified})
+    # allow_unverified accepts a *missing* checksum only; a known checksum that differs is
+    # always refused
+    with pytest.raises(PackageVersionError, match="sha256 differs"):
+        restore(_local_only(locked["doc"]), tmp_path / "t2", local_sources={"lfix": modified},
+                allow_unverified=True)
+    assert not any((tmp_path / "t2").glob("*/DESCRIPTION"))
+    shutil.rmtree(work)
+
+
+def test_local_restore_from_a_verified_archive(locked, tmp_path):   # directory: test_restore_reproduces_exact_versions_and_commits
+    res = restore(_local_only(locked["doc"]), tmp_path / "from_archive", local_sources={"lfix": locked["tar"]})
+    assert res.packages == {"lfix": "2.1.0"} and res.verified["lfix"].startswith("sha256 ")
+
+
+def test_unverified_local_restore_needs_explicit_consent(locked, tmp_path):
+    res = restore(_local_only(locked["doc"], sha256=None), tmp_path / "t", allow_unverified=True,
+                  local_sources={"lfix": locked["tar"]})
+    assert res.packages == {"lfix": "2.1.0"}

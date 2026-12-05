@@ -1,0 +1,39 @@
+{
+  "name": "omop_study_builder",
+  "description": "OmopStudyBuilder 0.1.1 is study-scaffolding tooling (templates, renv, Docker, GitHub), not an analytical package. The functions that run without Docker, GitHub or network access are validated: initStudy (generated project files: paths, sizes, MD5 checksums) and reviewStudy (its review report text, with the study path replaced by <study>).",
+  "packages": [
+    "OmopStudyBuilder"
+  ],
+  "functions": [
+    "OmopStudyBuilder::initStudy",
+    "OmopStudyBuilder::reviewStudy"
+  ],
+  "untested": [
+    "dockeriseStudy, runStudy, runRStudio, stopStudy, pushDockerImage (need Docker, which must not be installed)",
+    "linkGitHub (needs GitHub credentials and network; tokens must not be used)",
+    "running the generated study templates end to end (they call the analytical packages validated in their own benchmarks)"
+  ],
+  "generated_data": {
+    "generator": "none",
+    "note": "no OMOP data; outputs are files written to a fresh temporary directory per side"
+  },
+  "backend": "file system",
+  "parameters": {
+    "title": "Benchmark study",
+    "leads": "Study lead",
+    "description": "OMOPBridge validation benchmark",
+    "review_dir": "studyCode"
+  },
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides"
+  },
+  "results": {
+    "init_return": {
+      "expected_empty": "initStudy returns NULL invisibly; its result is the generated files (init_manifest)"
+    }
+  }
+}

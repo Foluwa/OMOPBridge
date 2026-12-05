@@ -1,0 +1,64 @@
+{
+  "name": "vis_omop_results",
+  "description": "visOmopResults on its mock summarised result (mockSummarisedResult, which seeds itself with set.seed(1)): filtering by group, strata and settings; splitting and uniting name/level pairs; adding settings; tidy and pivoted forms; estimate value, name, header and minimum-cell-count formatting; table-ready visOmopTable and visTable tibbles.",
+  "packages": [
+    "visOmopResults",
+    "omopgenerics"
+  ],
+  "functions": [
+    "visOmopResults::mockSummarisedResult",
+    "visOmopResults::filterGroup",
+    "visOmopResults::filterStrata",
+    "visOmopResults::filterSettings",
+    "visOmopResults::splitGroup",
+    "visOmopResults::splitStrata",
+    "visOmopResults::splitAll",
+    "visOmopResults::uniteStrata",
+    "visOmopResults::addSettings",
+    "visOmopResults::tidy",
+    "visOmopResults::pivotEstimates",
+    "visOmopResults::formatEstimateValue",
+    "visOmopResults::formatEstimateName",
+    "visOmopResults::formatMinCellCount",
+    "visOmopResults::formatHeader",
+    "visOmopResults::visOmopTable",
+    "visOmopResults::visTable",
+    "visOmopResults::barPlot (execution only)"
+  ],
+  "untested": [
+    "scatterPlot, boxPlot, alluvialPlot and plot equivalence (Phase 6)",
+    "gt/flextable/datatable/reactable rendering equivalence (Phase 6)",
+    "formatTable, tableStyle, plotStyle, themeVisOmop, setGlobal*Options",
+    "filterAdditional, splitAdditional, uniteGroup, uniteAdditional",
+    "import/exportSummarisedResult"
+  ],
+  "generated_data": {
+    "generator": "visOmopResults::mockSummarisedResult",
+    "arguments": {},
+    "seed": 1,
+    "note": "the generator calls set.seed(1) itself",
+    "verification": "the mock result and its settings are compared before transformations"
+  },
+  "backend": "in-memory (no database)",
+  "parameters": {
+    "decimals": {
+      "integer": 0,
+      "numeric": 3,
+      "percentage": 2,
+      "proportion": 4
+    },
+    "estimate_name": {
+      "N (%)": "<count> (<percentage>%)",
+      "N": "<count>",
+      "Mean (SD)": "<mean> (<sd>)"
+    }
+  },
+  "tz": "UTC",
+  "locale": "C",
+  "default_tolerance": {
+    "rtol": 1e-12,
+    "atol": 0.0,
+    "justification": "same R code, packages and machine on both sides; only floating-point summation order may differ"
+  },
+  "results": {}
+}
