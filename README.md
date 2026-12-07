@@ -248,7 +248,11 @@ dplyr.collect(q).to_pandas()                                             # expli
   in `finally`. On in-process DuckDB this bounds the Python-side copies, not the whole
   process's memory.
 - **Exact 64-bit IDs:** connect DuckDB with `bigint = "integer64"`.
-- **Validated on DuckDB only.**
+- **PostgreSQL 17** (disposable container): validated, including cohort equivalence with
+  native R. `dbFetch` batches stream with bounded client memory. For stable ML schemas,
+  cast integer and logical columns to `Int32`/`boolean` per batch, because NULL-free
+  batches otherwise use NumPy types. Details: `docs/audits/postgresql-validation.md`.
+- Other databases: not validated.
 
 ### Data frames, tibbles and lazy tables
 

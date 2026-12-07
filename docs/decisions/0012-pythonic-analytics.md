@@ -65,7 +65,11 @@ documented patterns.
   before OMOPBridge. omock's GiBleed connection uses the default (counts arrive as
   doubles).
 - **The CDMConnector `compute()` route overwrites** existing tables in the write schema.
-- **PostgreSQL and other databases:** not validated.
+- **PostgreSQL** (2026-12-07, `docs/audits/postgresql-validation.md`): validated on 17.12
+  in a disposable container. RPostgres `dbFetch(n)` **does stream with bounded client
+  memory** (flat from 1M to 4M rows); server-side cursors add nothing. Per-batch pandas
+  dtypes drift for integer and logical columns (NumPy vs nullable); cast them per batch.
+  Other databases: not validated.
 
 ## Deferred
 - A Python-native expression builder that constructs original R expressions with rlang
