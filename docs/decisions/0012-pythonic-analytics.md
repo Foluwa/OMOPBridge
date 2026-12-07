@@ -68,7 +68,9 @@ documented patterns.
 - **PostgreSQL** (2026-12-07, `docs/audits/postgresql-validation.md`): validated on 17.12
   in a disposable container. RPostgres `dbFetch(n)` **does stream with bounded client
   memory** (flat from 1M to 4M rows); server-side cursors add nothing. Per-batch pandas
-  dtypes drift for integer and logical columns (NumPy vs nullable); cast them per batch.
+  dtypes drift for integer and logical columns (NumPy vs nullable) by default;
+  `to_pandas(nullable=True)` gives one schema for every batch (tested on DuckDB and
+  PostgreSQL, including all-NULL and zero-row batches).
   Other databases: not validated.
 
 ## Deferred

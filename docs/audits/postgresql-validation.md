@@ -96,10 +96,11 @@ container memory (`docker stats`), sampled separately.
   type is used in a NULL-free batch, the nullable type otherwise. This is the existing
   pandas policy applied per batch.
 
-  The documented pattern for stable ML schemas is to cast integer/logical columns to
-  `Int32`/`boolean` per batch. A generic `to_pandas(nullable=True)`-style option would
-  remove the need for it. **That would be a public API change, so it is proposed, not
-  implemented.**
+  **Resolved (approved follow-up):** `to_pandas(nullable=True)` /
+  `to_python(converter="pandas", nullable=True)` always uses `Int32`/`boolean` for R
+  integer/logical columns. Batches with no NULLs, partial NULLs or all NULLs, and
+  zero-row results, then share one schema (tested on DuckDB and PostgreSQL). The default
+  is unchanged.
 
 **Suitability for incremental ML:** suitable on PostgreSQL. Bounded client memory and
 exact IDs make `dbFetch` batches usable for `partial_fit` and DataLoader-style

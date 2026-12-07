@@ -238,3 +238,37 @@ def test_database_types_bigint_dates_timestamps_nulls(pk, db):
     assert abs((tz0 - want.tz_localize("UTC")).value) <= 1 and tz0.round("us") == want.tz_localize("UTC")
     assert pd.isna(got["tstz"][1])
     assert got["allnull"].isna().all()                             # all-NULL column survives as missing
+
+
+
+def test_nullable_option_gives_stable_batch_schemas(pk, db):
+    """DBI batches with no NULLs, partial NULLs, all NULLs and zero rows: to_pandas(nullable=True)
+    gives one schema for every batch; the concatenation equals a full retrieval."""
+    con, t, data, write = db
+    DBI = pk["DBI"]
+    DBI.dbExecute(con, f"""CREATE TABLE {data}.drift AS SELECT * FROM (VALUES
+        (1, 10, TRUE, CAST(9007199254740993 AS BIGINT)), (2, 20, FALSE, CAST(2 AS BIGINT)),
+        (3, NULL, TRUE, CAST(3 AS BIGINT)), (4, 40, NULL, CAST(NULL AS BIGINT)),
+        (5, NULL, NULL, CAST(NULL AS BIGINT)), (6, NULL, NULL, CAST(NULL AS BIGINT))) AS v(k, n, b, big)""")
+    sql = f"SELECT * FROM {data}.drift ORDER BY k"
+    res = DBI.dbSendQuery(con, sql)
+    batches = []
+    try:
+        while not DBI.dbHasCompleted(res):
+            batches.append(DBI.dbFetch(res, n=2).to_pandas(nullable=True))   # no NULL / partial / all NULL
+    finally:
+        DBI.dbClearResult(res)
+    empty = DBI.dbGetQuery(con, f"SELECT * FROM {data}.drift WHERE k < 0").to_pandas(nullable=True)  # zero rows
+    schemas = {tuple(b.dtypes.astype(str)) for b in batches + [empty]}
+    assert len(batches) == 3 and len(schemas) == 1, schemas
+    assert dict(batches[0].dtypes.astype(str))["n"] == "Int32" and dict(batches[0].dtypes.astype(str))["b"] == "boolean"
+    full = DBI.dbGetQuery(con, sql).to_pandas(nullable=True)
+    pd.testing.assert_frame_equal(pd.concat(batches, ignore_index=True), full)
+    assert int(full["big"][0]) == 2**53 + 1
+    # The default is unchanged and drifts by NA pattern: NULL-free batch int32/bool, else nullable.
+    res = DBI.dbSendQuery(con, sql)
+    try:
+        default = [tuple(DBI.dbFetch(res, n=2).to_pandas().dtypes.astype(str))[1:3] for _ in range(3)]
+    finally:
+        DBI.dbClearResult(res)
+    assert default == [("int32", "bool"), ("Int32", "boolean"), ("Int32", "boolean")]

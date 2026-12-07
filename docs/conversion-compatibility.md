@@ -14,7 +14,7 @@ conversion); **not yet validated**.
 
 | Status | Cases |
 |---|---|
-| lossless | 35 |
+| lossless | 36 |
 | supported with documented representation limitations | 25 |
 | preserved as a native R object | 9 |
 | explicitly unsupported | 8 |
@@ -176,6 +176,7 @@ use Series.dt.date (no midnight inference).
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
 | `dataframe-to-pandas` | R → Python | data.frame → pandas DataFrame | to_pandas() / to_python(converter='pandas') | lossless | — | nullable dtypes per column | — | row names → index; non-standard and duplicate names kept | `tests/test_conversion_contract.py::test_contract[dataframe-to-pandas]`<br>`tests/test_conversion.py::test_pandas_round_trip` |
+| `dataframe-nullable-option` | R → Python | data.frame integer/logical columns → pandas Int32 / boolean (always) | to_pandas(nullable=True); to_python(converter='pandas', nullable=True) | lossless | — | NA -> pd.NA; NA-free columns use the same nullable dtypes | — | pandas only (NumPy refuses); other dtypes unchanged; default behaviour unchanged | `tests/test_conversion_contract.py::test_contract[dataframe-nullable-option]` |
 | `dataframe-native` | R → Python | data.frame → dict of lists | to_python() | supported with documented representation limitations | — | — | — | duplicate column names refused | `tests/test_conversion_contract.py::test_contract[dataframe-native]` |
 | `dataframe-to-r` | Python → R | pandas DataFrame → data.frame | automatic argument conversion | lossless | — | NA per column type | — | column names and index must be unique; mixed object columns refused | `tests/test_conversion_contract.py::test_contract[dataframe-to-r]` |
 | `dataframe-round-trip` | R → Python → R | data.frame (all column types) → DataFrame → data.frame | to_pandas() / to_python(converter='pandas'); automatic argument conversion | supported with documented representation limitations | — | — | identical() per column, except double NA → NaN and Date → POSIXct | finding F-7: a Date column returns as POSIXct (UTC midnight); pandas has no date dtype | `tests/test_conversion_contract.py::test_contract[dataframe-round-trip]` |
@@ -224,7 +225,7 @@ use Series.dt.date (no midnight inference).
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
 | `database-objects` | R → Python | DBI connection, lazy tbl → RObject (explicit collect) (R: DBI, duckdb, dplyr, dbplyr) | automatic return value; to_pandas() / to_python(converter='pandas') | preserved as a native R object | — | — | — | lazy tables are never materialised implicitly | `tests/test_conversion_contract.py::test_contract[database-objects]` |
-| `postgresql-lazy-tables` | R → Python | PostgreSQL lazy tbl → RObject | automatic return value | not yet validated | — | — | — | unvalidated: no PostgreSQL server is approved for testing. Needs a disposable server (OMOPBRIDGE_POSTGRES_URL, README) to check lazy tables stay uncollected and collected results convert like the DuckDB case | `tests/test_conversion_contract.py::test_contract[postgresql-lazy-tables]` |
+| `postgresql-lazy-tables` | R → Python | PostgreSQL lazy tbl → RObject | automatic return value | not yet validated | — | — | — | not run by this in-memory contract (needs a server). Validated separately on PostgreSQL 17.12 (2026-12-07) by tests/test_omop_5b.py and tests/test_pythonic_analytics.py when OMOPBRIDGE_POSTGRES_URL names a disposable server: lazy tables stay uncollected; results equal native R (docs/audits/postgresql-validation.md) | `tests/test_conversion_contract.py::test_contract[postgresql-lazy-tables]` |
 
 ## Interfaces
 

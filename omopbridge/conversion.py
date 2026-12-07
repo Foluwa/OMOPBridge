@@ -846,7 +846,7 @@ def _datetime_unit(arr: Any, coarse: str) -> str:
     return "datetime64[ns]" if fits else f"datetime64[{coarse}]"
 
 
-def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
+def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any, nullable: bool = False) -> Any:
     import numpy as np
     import pandas as pd
     t, classes, na = info["type"], info["classes"], info["na"]
@@ -887,35 +887,36 @@ def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
             return arr
         if t == "logical":
             arr = arr.astype(bool)
-            return pd.arrays.BooleanArray(arr, mask) if mask.any() else arr
-        return pd.arrays.IntegerArray(arr, mask) if mask.any() else arr
+            return pd.arrays.BooleanArray(arr, mask) if (nullable or mask.any()) else arr
+        return pd.arrays.IntegerArray(arr, mask) if (nullable or mask.any()) else arr
     return np.array(_character_values(sexp, info, rt), dtype=object)   # character (and complex)
 
 
-def _pandas(sexp: Any, info: Dict[str, Any], rt: Any) -> Any:
+def _pandas(sexp: Any, info: Dict[str, Any], rt: Any, nullable: bool = False) -> Any:
     import pandas as pd
     if info["data_frame"]:
         names = info["names"] or []
-        cols = [_pandas_column(rt.backend.item(sexp, i), inspect(rt.backend.item(sexp, i), rt), rt) for i in range(len(names))]
+        cols = [_pandas_column(rt.backend.item(sexp, i), inspect(rt.backend.item(sexp, i), rt), rt, nullable)
+                for i in range(len(names))]
         index = None if info["auto_rownames"] else pd.Index(info["rownames"])
         frame = pd.DataFrame(dict(enumerate(cols)), index=index)
         if index is None:
             frame.index = pd.RangeIndex(len(frame))
         frame.columns = names
         return frame
-    column = _pandas_column(sexp, info, rt)
+    column = _pandas_column(sexp, info, rt, nullable)
     return pd.Series(column, index=info["names"])
 
 
-def to_python(obj: RObject, converter: Optional[str] = None) -> Any:
+def to_python(obj: RObject, converter: Optional[str] = None, nullable: bool = False) -> Any:
     """Explicit conversion of a preserved R object (see :func:`_to_python`).
 
     Runs under the R lock: conversion reads R-owned memory."""
     with obj._runtime.session():
-        return _to_python(obj, converter)
+        return _to_python(obj, converter, nullable)
 
 
-def _to_python(obj: RObject, converter: Optional[str] = None) -> Any:
+def _to_python(obj: RObject, converter: Optional[str] = None, nullable: bool = False) -> Any:
     """Explicit conversion of a preserved R object.
 
     ``native`` (default): Python scalars/lists/dicts; NA -> None, NaN -> nan,
@@ -924,13 +925,18 @@ def _to_python(obj: RObject, converter: Optional[str] = None) -> Any:
     ``RObject.names``); unrepresentable nested values stay RObject.
     ``numpy``: arrays (matrices keep shape); NA in integer/logical/integer64 raises,
     double NA becomes NaN. ``pandas``: DataFrame/Series with nullable dtypes,
-    categoricals, tz-aware timestamps and row names as the index.
+    categoricals, tz-aware timestamps and row names as the index. By default an
+    integer/logical column is NumPy ``int32``/``bool`` when it has no NA and nullable
+    ``Int32``/``boolean`` when it has; ``nullable=True`` (pandas only) always uses the
+    nullable dtypes, so schemas do not depend on the data (e.g. across batches).
     """
     rt = obj._runtime
     sexp = rt.check_owned(obj)
     mode = converter or "native"
     if mode == "native":
         return _native(sexp, rt, scalar=True, top=True)
+    if nullable and mode != "pandas":
+        raise ValueError("nullable=True applies to converter='pandas' only")
     if mode in ("numpy", "pandas"):
         if rt.backend.is_null(sexp):
             return None
@@ -938,5 +944,5 @@ def _to_python(obj: RObject, converter: Optional[str] = None) -> Any:
         if "tbl_lazy" in (info.get("classes") or ()):
             raise ConversionError("lazy database tables are not collected implicitly; collect "
                                   "explicitly in R (e.g. dplyr::collect) and convert the result")
-        return _numpy(sexp, info, rt) if mode == "numpy" else _pandas(sexp, info, rt)
+        return _numpy(sexp, info, rt) if mode == "numpy" else _pandas(sexp, info, rt, nullable)
     raise ValueError("converter must be None, 'native', 'numpy' or 'pandas'")

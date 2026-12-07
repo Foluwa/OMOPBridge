@@ -209,7 +209,9 @@ Missing values and representation limits that remain by design:
 R → Python: call results that are plain, NA-free, attribute-free vectors become Python
 values. Everything else stays an `RObject`. `obj.to_python()` converts explicitly:
 `native` (NA→`None`, NaN stays `nan`, exact integer64, dates, aware datetimes),
-`numpy` or `pandas` (nullable dtypes, categoricals, time zones, row-name index). Custom
+`numpy` or `pandas` (nullable dtypes, categoricals, time zones, row-name index;
+`to_pandas(nullable=True)` always uses `Int32`/`boolean` for R integer/logical columns,
+for schemas that do not depend on missing values). Custom
 rules can be added with `register_converter`. The full policy is in
 [ADR 0002](docs/decisions/0002-conversion-policy.md).
 
@@ -250,8 +252,8 @@ dplyr.collect(q).to_pandas()                                             # expli
 - **Exact 64-bit IDs:** connect DuckDB with `bigint = "integer64"`.
 - **PostgreSQL 17** (disposable container): validated, including cohort equivalence with
   native R. `dbFetch` batches stream with bounded client memory. For stable ML schemas,
-  cast integer and logical columns to `Int32`/`boolean` per batch, because NULL-free
-  batches otherwise use NumPy types. Details: `docs/audits/postgresql-validation.md`.
+  convert each batch with `.to_pandas(nullable=True)`; otherwise NULL-free batches use
+  NumPy `int32`/`bool`. Details: `docs/audits/postgresql-validation.md`.
 - Other databases: not validated.
 
 ### Data frames, tibbles and lazy tables

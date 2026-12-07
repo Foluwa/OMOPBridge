@@ -175,10 +175,10 @@ class RObject:
         return fn(self, *args, **kwargs)
 
     # -- conversion ------------------------------------------------------------------
-    def to_python(self, *, converter: Optional[str] = None) -> Any:
+    def to_python(self, *, converter: Optional[str] = None, nullable: bool = False) -> Any:
         """Convert explicitly: converter=None/'native', 'numpy' or 'pandas'."""
         from .conversion import to_python
-        return to_python(self, converter)
+        return to_python(self, converter, nullable)
 
     @property
     def is_lazy_table(self) -> bool:
@@ -188,11 +188,13 @@ class RObject:
         """
         return "tbl_lazy" in self.classes
 
-    def to_pandas(self) -> Any:
+    def to_pandas(self, *, nullable: bool = False) -> Any:
         """Convert an in-memory R data frame (incl. tibbles and subclasses) to pandas.
 
-        Same as ``to_python(converter="pandas")`` for data frames. Lazy database
-        tables are never collected implicitly: collect them explicitly in R first
+        Same as ``to_python(converter="pandas")`` for data frames. ``nullable=True``
+        always uses nullable ``Int32``/``boolean`` for R integer/logical columns (stable
+        schemas, e.g. across DBI batches); the default uses NumPy dtypes when a column
+        has no NA. Lazy database tables are never collected implicitly: collect them explicitly in R first
         (e.g. ``dplyr.collect(tbl)``), which makes the materialisation visible.
         """
         from .exceptions import ConversionError
@@ -204,7 +206,7 @@ class RObject:
         if "data.frame" not in self.classes:
             raise ConversionError(f"to_pandas() needs an R data.frame; got classes {self.classes}. "
                                   "Use to_python(converter='pandas') for vectors")
-        return self.to_python(converter="pandas")
+        return self.to_python(converter="pandas", nullable=nullable)
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> Any:
         arr = self.to_python(converter="numpy")

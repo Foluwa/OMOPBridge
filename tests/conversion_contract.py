@@ -685,6 +685,29 @@ def dataframe_to_pandas():
     assert R("data.frame(a = 1, a = 2, check.names = FALSE)").to_pandas().columns.tolist() == ["a", "a"]
 
 
+def dataframe_nullable_option():
+    # to_pandas(nullable=True): integer/logical columns always use the nullable dtypes,
+    # whatever the NA pattern (stable schemas); the default is unchanged; integer64 exact.
+    pd = _pd()
+    cases = {"none": "data.frame(i = 1:2, l = c(TRUE, FALSE))",
+             "partial": "data.frame(i = c(1L, NA), l = c(NA, TRUE))",
+             "all": "data.frame(i = c(NA_integer_, NA), l = c(NA, NA))",
+             "zero": "data.frame(i = integer(0), l = logical(0))"}
+    for label, code in cases.items():
+        got = R(code).to_pandas(nullable=True)
+        assert (str(got["i"].dtype), str(got["l"].dtype)) == ("Int32", "boolean"), label
+    assert str(R(cases["none"]).to_pandas()["i"].dtype) == "int32"          # default unchanged
+    assert R(cases["partial"]).to_pandas(nullable=True)["i"].tolist()[0] == 1
+    assert pd.isna(R(cases["partial"]).to_pandas(nullable=True)["i"][1])
+    big = R('data.frame(b = bit64::as.integer64("9007199254740993"), d = 0.5)').to_pandas(nullable=True)
+    assert str(big["b"].dtype) == "Int64" and int(big["b"][0]) == 2**53 + 1 and str(big["d"].dtype) == "float64"
+    try:
+        R("1:2").to_python(converter="numpy", nullable=True)
+        raise AssertionError("nullable accepted for numpy")
+    except ValueError:
+        pass
+
+
 def dataframe_native():
     same(R("data.frame(a = 1:2, b = c('x', NA))").to_python(), {"a": [1, 2], "b": ["x", None]})
     refuses(lambda: R("data.frame(a = 1, a = 2, check.names = FALSE)").to_python(), match="duplicate")
@@ -1074,6 +1097,10 @@ CASES: List[Case] = [
     Case("dataframe-to-pandas", "Data frames", _R_, "data.frame", "pandas DataFrame", PD, LOSSLESS, dataframe_to_pandas,
          missing="nullable dtypes per column", limitations="row names → index; non-standard and duplicate names kept",
          also=("tests/test_conversion.py::test_pandas_round_trip",)),
+    Case("dataframe-nullable-option", "Data frames", _R_, "data.frame integer/logical columns",
+         "pandas Int32 / boolean (always)", "to_pandas(nullable=True); to_python(converter='pandas', nullable=True)",
+         LOSSLESS, dataframe_nullable_option, missing="NA -> pd.NA; NA-free columns use the same nullable dtypes",
+         limitations="pandas only (NumPy refuses); other dtypes unchanged; default behaviour unchanged"),
     Case("dataframe-native", "Data frames", _R_, "data.frame", "dict of lists", NAT, LIMITED, dataframe_native,
          limitations="duplicate column names refused"),
     Case("dataframe-to-r", "Data frames", _P, "pandas DataFrame", "data.frame", ARG, LOSSLESS, dataframe_to_r,
@@ -1135,9 +1162,10 @@ CASES: List[Case] = [
          "marks text UTF-8. Needs runs in a non-UTF-8 locale (e.g. LANG=en_US.ISO-8859-1, Windows "
          "code pages) with latin1-marked and unmarked strings, compared with native R's enc2utf8()"),
     Case("postgresql-lazy-tables", "Database objects", _R_, "PostgreSQL lazy tbl", "RObject", AUTO, NOT_VALIDATED,
-         lambda: None, limitations="unvalidated: no PostgreSQL server is approved for testing. Needs a "
-         "disposable server (OMOPBRIDGE_POSTGRES_URL, README) to check lazy tables stay uncollected and "
-         "collected results convert like the DuckDB case"),
+         lambda: None, limitations="not run by this in-memory contract (needs a server). Validated "
+         "separately on PostgreSQL 17.12 (2026-12-07) by tests/test_omop_5b.py and "
+         "tests/test_pythonic_analytics.py when OMOPBRIDGE_POSTGRES_URL names a disposable server: lazy "
+         "tables stay uncollected; results equal native R (docs/audits/postgresql-validation.md)"),
 ]
 
 assert len({c.id for c in CASES}) == len(CASES), "duplicate case ids"
