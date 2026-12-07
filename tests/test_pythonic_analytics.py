@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from conftest import r_missing_packages, run_r
+from db_backends import backends, connection
 from omopbridge import RExecutionError, RObject, import_package, r
 
 pytestmark = pytest.mark.database
@@ -30,12 +31,15 @@ DATA_R = ('data.frame(id = 1:6, yob = c(1940L, 1960L, 1980L, NA, 1975L, 1990L), 
           'big = bit64::as.integer64(c("9007199254740993", "1", "2", "3", "4", "5")))')
 
 
-@pytest.fixture()
-def db(pk):
-    con = r.eval("local({con <- DBI::dbConnect(duckdb::duckdb(), bigint = 'integer64'); DBI::dbExecute(con, 'CREATE SCHEMA scratch'); "
-                 f"DBI::dbWriteTable(con, 'p', {DATA_R}); con}})", convert="preserve")
-    yield con, pk["dplyr"].tbl(con, "p")
-    pk["DBI"].dbDisconnect(con, shutdown=True)
+@pytest.fixture(params=backends())
+def db(request, pk):
+    """(con, table, data_schema, write_schema) on each configured engine (tests/db_backends.py)."""
+    if request.param == "postgres" and r_missing_packages(("RPostgres",)):
+        pytest.skip("RPostgres not installed")
+    with connection(request.param, r, pk["DBI"]) as (con, data, write):
+        target = pk["DBI"].Id(schema=data, table="p")
+        pk["DBI"].dbWriteTable(con, target, r.eval(DATA_R, convert="preserve"))
+        yield con, pk["dplyr"].tbl(con, target), data, write
 
 
 def ids(pk, q):
@@ -50,7 +54,7 @@ def native_ids(filter_code):
 
 # -- 1. pipe -----------------------------------------------------------------------------------
 def test_pipe_chains_any_function_and_keeps_queries_lazy(pk, db):
-    con, t = db
+    con, t, data, write = db
     q = (t.pipe(pk["dplyr"].filter, r.expr("yob >= !!y", y=1960))
           .pipe(pk["dplyr"].select, r.expr("id"), r.expr("yob")))
     assert q.is_lazy_table                                         # nothing executed yet
@@ -72,14 +76,15 @@ def test_pipe_chains_any_function_and_keeps_queries_lazy(pk, db):
     ("is.na(yob) | yob < !!y", {"y": 1950}, "is.na(yob) | yob < 1950L", "IS NULL"),
 ])
 def test_bound_values_match_native_r_and_translate_to_sql(pk, db, expr, values, native, sql_part):
-    con, t = db
+    con, t, data, write = db
     q = pk["dplyr"].filter(t, r.expr(expr, **values))
-    assert sql_part in str(pk["base"].as_character(pk["dbplyr"].sql_render(q)))
+    sql = str(pk["base"].as_character(pk["dbplyr"].sql_render(q)))
+    assert sql_part in sql.replace('"', "")          # dialects differ only in identifier quoting
     assert ids(pk, q) == native_ids(native)
 
 
 def test_bound_integer64_and_missing_values(pk, db):
-    con, t = db
+    con, t, data, write = db
     q = pk["dplyr"].filter(t, r.expr("big == !!b", b=r.vector([2**53 + 1], "integer64")))
     assert "9007199254740993" in str(pk["base"].as_character(pk["dbplyr"].sql_render(q)))
     assert ids(pk, q) == [1]                                       # exact 64-bit comparison
@@ -87,7 +92,7 @@ def test_bound_integer64_and_missing_values(pk, db):
 
 
 def test_binding_is_never_string_interpolation(pk, db):
-    con, t = db
+    con, t, data, write = db
     hostile = "x') OR (1 = 1"                                      # would break out of a formatted string
     q = pk["dplyr"].filter(t, r.expr("name == !!v", v=hostile))
     assert ids(pk, q) == []                                        # compared as a literal value
@@ -105,7 +110,7 @@ def test_binding_errors_are_explicit(pk):
 
 # -- 3. reusable language objects --------------------------------------------------------------
 def test_expressions_are_reusable_and_composable(pk, db):
-    con, t = db
+    con, t, data, write = db
     older = r.expr("yob < !!y", y=1970)
     named = r.expr("!is.na(name)")
     both = r.expr("!!a & !!b", a=older, b=named)                  # composition
@@ -123,25 +128,25 @@ def _tables(pk, con, schema):
 
 
 def test_materialisation_targets_the_explicit_write_schema_and_refuses_overwrite(pk, db):
-    con, t = db
+    con, t, data, write = db
     dplyr, dbplyr, DBI = pk["dplyr"], pk["dbplyr"], pk["DBI"]
     q = dplyr.filter(t, r.expr("yob >= !!y", y=1960))
-    assert _tables(pk, con, "scratch") == []                       # nothing materialised by building q
-    feat = dplyr.compute(q, name=dbplyr.in_schema("scratch", "feat"), temporary=False)
-    assert feat.is_lazy_table and _tables(pk, con, "scratch") == ["feat"]
-    assert "feat" not in _tables(pk, con, "main")                  # not the default schema
+    assert _tables(pk, con, write) == []                           # nothing materialised by building q
+    feat = dplyr.compute(q, name=dbplyr.in_schema(write, "feat"), temporary=False)
+    assert feat.is_lazy_table and _tables(pk, con, write) == ["feat"]
+    assert "feat" not in _tables(pk, con, data)                    # only the named write schema
     with pytest.raises(RExecutionError):                           # existing table: refused by default
-        dplyr.compute(q, name=dbplyr.in_schema("scratch", "feat"), temporary=False)
-    dplyr.compute(q, name=dbplyr.in_schema("scratch", "feat"), temporary=False, overwrite=True)   # explicit
-    back = dplyr.collect(dplyr.tbl(con, DBI.Id(schema="scratch", table="feat"))).to_pandas()
+        dplyr.compute(q, name=dbplyr.in_schema(write, "feat"), temporary=False)
+    dplyr.compute(q, name=dbplyr.in_schema(write, "feat"), temporary=False, overwrite=True)   # explicit
+    back = dplyr.collect(dplyr.tbl(con, DBI.Id(schema=write, table="feat"))).to_pandas()
     assert back["id"].tolist() == native_ids("yob >= 1960L")
 
 
 # -- 5. DBI batched retrieval (documented pattern) ---------------------------------------------
 def test_dbi_batch_pattern_types_cleanup_and_early_termination(pk, db):
-    con, t = db
+    con, t, data, write = db
     DBI = pk["DBI"]
-    res = DBI.dbSendQuery(con, "SELECT id, yob, d, big FROM p ORDER BY id")
+    res = DBI.dbSendQuery(con, f"SELECT id, yob, d, big FROM {data}.p ORDER BY id")
     batches = []
     try:
         while not DBI.dbHasCompleted(res):
@@ -156,14 +161,14 @@ def test_dbi_batch_pattern_types_cleanup_and_early_termination(pk, db):
     assert str(pd.concat(batches)["yob"].dtype) == "Int32"         # concatenation restores the nullable type
     assert pd.concat(batches)["id"].tolist() == [1, 2, 3, 4, 5, 6]
     assert int(batches[0]["big"].iloc[0]) == 2**53 + 1             # integer64 exact
-    res = DBI.dbSendQuery(con, "SELECT * FROM p")                  # early termination + exception
+    res = DBI.dbSendQuery(con, f"SELECT * FROM {data}.p")          # early termination + exception
     with pytest.raises(RuntimeError):
         try:
             DBI.dbFetch(res, n=2)
             raise RuntimeError("stop after one batch")
         finally:
             DBI.dbClearResult(res)
-    assert DBI.dbGetQuery(con, "SELECT count(*) AS n FROM p").to_pandas()["n"].tolist() == [6]   # still usable
+    assert int(DBI.dbGetQuery(con, f"SELECT count(*) AS n FROM {data}.p").to_pandas()["n"][0]) == 6   # still usable
 
 
 def test_duckdb_driver_default_returns_bigint_as_double_r_side(pk):
@@ -206,3 +211,30 @@ def test_notebook_09_aggregate_matches_native_r(pk):
         'dplyr::arrange(gender_concept_id, decade); cat(jsonlite::toJSON(x))'))
     assert got[["gender_concept_id", "decade", "n_events"]].values.tolist() == \
         [[d["gender_concept_id"], d["decade"], d["n_events"]] for d in native]
+
+
+def test_database_types_bigint_dates_timestamps_nulls(pk, db):
+    """Values created by SQL in the database itself (independent of OMOPBridge's upload) arrive
+    exactly: BIGINT beyond 2**53, DATE, TIMESTAMP and TIMESTAMPTZ with microseconds, NULLs,
+    and an all-NULL column."""
+    con, t, data, write = db
+    DBI, dplyr = pk["DBI"], pk["dplyr"]
+    DBI.dbExecute(con, f"""CREATE TABLE {data}.types AS
+        SELECT * FROM (VALUES
+          (1, CAST(9007199254740993 AS BIGINT), DATE '2020-02-29', TIMESTAMP '2021-03-28 01:30:00.123456',
+              TIMESTAMPTZ '2021-03-28 01:30:00.123456+00', CAST(NULL AS INTEGER)),
+          (2, CAST(-9223372036854775807 AS BIGINT), CAST(NULL AS DATE), CAST(NULL AS TIMESTAMP),
+              CAST(NULL AS TIMESTAMPTZ), CAST(NULL AS INTEGER))) AS v(k, big, d, ts, tstz, allnull)""")
+    got = dplyr.collect(dplyr.arrange(dplyr.tbl(con, DBI.Id(schema=data, table="types")), r.expr("k"))).to_pandas()
+    assert str(got["big"].dtype) == "Int64" and got["big"].tolist() == [9007199254740993, -9223372036854775807]
+    assert got["d"][0] == pd.Timestamp("2020-02-29") and pd.isna(got["d"][1])
+    # R POSIXct is a double (~0.24 µs resolution): the database's microseconds arrive as the
+    # nearest double, shown exactly in ns (documented inherent R limit), i.e. within 1 ns and
+    # exact after rounding to µs.
+    ts0 = got["ts"][0] if got["ts"].dt.tz is None else got["ts"][0].tz_convert("UTC").tz_localize(None)
+    want = pd.Timestamp("2021-03-28 01:30:00.123456")
+    assert abs((ts0 - want).value) <= 1 and ts0.round("us") == want and pd.isna(got["ts"][1])
+    tz0 = got["tstz"][0].tz_convert("UTC")
+    assert abs((tz0 - want.tz_localize("UTC")).value) <= 1 and tz0.round("us") == want.tz_localize("UTC")
+    assert pd.isna(got["tstz"][1])
+    assert got["allnull"].isna().all()                             # all-NULL column survives as missing
