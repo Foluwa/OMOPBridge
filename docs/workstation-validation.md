@@ -1,0 +1,23 @@
+# Outstanding experiments for the 64 GB workstation
+
+A concise, living list (created 2026-12-07). Each experiment runs at a **named checkpoint
+commit**, on mains power, with the machine otherwise idle, and records its source
+fingerprint. Setup guidance: [`docs/reproducing.md`](reproducing.md) §7 (WSL2, memory,
+filesystem, datasets).
+
+| # | Experiment | Checkpoint | Why it needs the workstation | Acceptance |
+|---|---|---|---|---|
+| 1 | **Phase 5G.1 performance acceptance** (backend abstraction overhead) | 5G.1 commit vs `e3960ce` | on the Mac, same-code blocks varied by 10–30%, far above the 2% bound | interleaved pre/post (ideally per repetition, randomised order), ≥ 20 processes per side; per-metric upper 95% bound ≤ +2% (proposal §7) |
+| 2 | **Phase 5G.2 performance acceptance** (bulk conversion) | 5G.2 commit vs 5G.1 commit (separate checkpoints) | the same; plus 10M rows | throughput and peak RSS before/after; the contract and all 10 benchmarks unchanged |
+| 3 | **PostgreSQL interoperability** | the latest approved commit | needs a disposable container (no container runtime on the Mac) | 10 benchmarks, contract cases and the 5B database tests on PostgreSQL; integer64/BIGINT, dates and time zones, write-schema behaviour |
+| 4 | **Linux compatibility** (WSL2 Ubuntu or native) | the same | untested platform | full offline and network suites; notebooks; contract pass counts equal to macOS |
+| 5 | **Large-scale CDM benchmarks** (synth 1M, optional 10M) | per checkpoint | memory (10M needs about 48 GB) | Phase 5E framework; equivalence gate before timings |
+| 6 | **Batched retrieval and memory** (DBI `dbSendQuery`/`dbFetch`) | after the Pythonic-analytics experiments | driver-level memory needs large results | bounded R and Python RSS per batch vs full collect; exact types per batch; cleanup, early termination, transactions (DuckDB, PostgreSQL) |
+| 7 | **Clean dependency restoration** | the latest approved commit | the Mac's toolchain cannot link compiled packages (96 of 112) | `omopbridge.restore()` of the validation lockfile into an empty library; versions exact |
+| 8 | **Database-native ML/DL workflows** | after the analytical feasibility study | dataset size, memory, optional libtorch | feature tables persisted in the write schema; R and Python models on the same dataset definition (`docs/proposals/clinical-prediction-demonstration.md`) |
+
+**Lessons from the Mac runs, applied to every experiment above:**
+- block-level interleaving is not enough when same-code variance exceeds the effect
+  size; prefer per-repetition alternation with randomised order;
+- record sleep and wake events, power source and thermal state;
+- never compare runs from different sessions.
