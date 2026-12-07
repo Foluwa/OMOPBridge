@@ -1,6 +1,6 @@
 # OMOPBridge — Master implementation specification
 
-**Status:** Phases 0–4 implemented and tested (see README, docs/decisions and the phase 3 and 4 records in Section 20). Phase 5 is in progress: 5A is done, and 5B–5F are planned in docs/phase5-plan.md. Later phases are proposed. **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
+**Status (2026-12-07):** Phases 0–4 implemented and tested. Phase 5A–5F implemented and verified, plus the pre-5G remediation and conversion corrections (commits `5c2f89c`, `e3960ce`). Phase 5G.1 (backend contract, rpy2 isolation) implemented and awaiting verification and checkpoint approval; 5G.2 approved, not started. PostgreSQL not yet validated. Later phases are proposed; the agreed analytical principles are in §8a and the current sequence in §20 "Implementation sequence". **Audience:** Claude Code, Codex and maintainers. **Package:** `omopbridge`.
 
 ## 1. Vision and engineering principles
 
@@ -166,6 +166,38 @@ Implement RObject plus CDMReference, DatabaseConnection, LazyTable, CohortTable,
 Never automatically collect database-backed tables. `cdm['person']` remains lazy; `collect()` explicitly transfers data. Provide bounded preview and optional collection limits. Preserve database-side operations through upstream packages. Respect CDM, vocabulary and write schemas, permissions and temporary-table semantics. Never drop or overwrite tables without explicit permission.
 
 Initial backends: local memory, DuckDB, PostgreSQL. Use upstream connection and CDM facilities directly; do not implement a dedicated backend subsystem or database drivers. Later SQL Server, Oracle, Snowflake, BigQuery, Spark/Databricks and others according to upstream capabilities. Validate per package/function/backend; no blanket claims.
+
+## 8a. Agreed analytical principles (2026-12-07)
+
+These refine §8, §10 and §24 ("Native Python Ecosystem and Machine Learning
+Interoperability") and govern Phase 9. They describe the direction; nothing here is
+implemented unless a phase record says so.
+
+1. **R-first analytics.** Execute the original R functions and packages (OHDSI, DARWIN
+   EU, tidymodels, mlr3, forecast/fable…). Never reimplement an existing analytical
+   algorithm in Python.
+2. **Pythonic expressions on existing R machinery.** Custom analytics are written in Python
+   but compile to existing R, dplyr, dbplyr and SQL functionality executed by R. No
+   competing query engine: **no Ibis dependency**, no OMOPBridge SQL generator.
+3. **Custom analytics without reimplementation:** compose existing package functions and
+   dplyr/dbplyr verbs; add generic capabilities only when an experiment shows a gap.
+4. **Database-native execution wherever possible.** Filtering, joining, aggregation, cohort
+   and feature construction run inside the database.
+5. **Persist intermediates in the authorised write schema.** Analytical intermediate
+   results and ML feature tables are materialised as database tables (`compute()`,
+   upstream helpers) in the user-authorised write schema, never in CDM or vocabulary
+   schemas, never dropped or overwritten without explicit permission.
+6. **Explicit, efficient retrieval.** Data leaves the database only on explicit request,
+   with batch (chunked) retrieval for large ML/DL datasets, and size information before
+   large transfers.
+7. **Native Python ML alongside R modelling.** Python frameworks (scikit-learn, PyTorch,
+   XGBoost…) are used directly, without wrappers, on consistently defined datasets; R
+   modelling packages remain first-class.
+8. **Arrow is optional** interchange, adopted only where measurements show a benefit at
+   unchanged fidelity (the conversion contract applies to every path).
+9. **No implicit materialisation** of database-backed tables, ever.
+10. **Universal first.** Every capability is generic (any R package, any DBI backend);
+    OMOP-specific conveniences stay outside the universal core.
 
 ## 9. Synthetic data and OMOP workflows
 
@@ -454,12 +486,29 @@ Research contribution candidates: cross-language OMOP interoperability, exact ob
 | 6 | Generic artefacts | Static plots, HTML widgets, file capture, manifests; non-OMOP examples |
 | 7 | Generic applications | Isolated Shiny launch, readiness, stop, generated app support |
 | 8 | OmopViewer integration | Real upstream app generation and interactive smoke test |
-| 9 | Analytical expansion and reports | OMOP equivalence, sparse/Arrow interchange, native Python ML examples, Quarto/R Markdown |
+| 9 | Analytical expansion and reports (refined 2026-12-07, §8a) | Driven by the analytical feasibility study: close only the generic gaps it identifies (e.g. batched retrieval of database tables, sparse/covariate interchange, write-schema materialisation patterns), each with native-R equivalence and contract tests; Arrow only with measured benefit; end-to-end clinical prediction demonstration (R model and Python model on the same database-persisted dataset); Quarto/R Markdown. No separate analytical engine |
 | 10 | Production workers | Multiple runtimes, isolation, limits, session handles |
 | 11 | Composer readiness | Metadata form prototype, authenticated app proxy, migration assessment |
 | 12 | Stable release | Documentation, reproducibility, security and external validation |
 
 Release 0.1: universal installed-package loader and basic generic conversion/object support (phases 0–2). Release 0.2: package sources, versions and metadata/compatibility. Release 0.3: OMOP domain validation. Later releases progressively add artefacts, Shiny/OmopViewer, analytical expansion, reports and production readiness. Version numbers are proposed milestones, not dates. Do not delay the universal MVP for later features.
+
+### Implementation sequence (agreed 2026-12-07)
+
+| # | Step | Depends on | Blockers / conditions |
+|---|---|---|---|
+| 1 | Preserve the 5G.1 worktree durably | — | done: patch and files with SHA-256 in `../OMOPBridge-evidence/phase5g1-worktree-20261207.*` |
+| 2 | Complete 5G.1 verification: regression suites, notebooks, **interleaved** performance (pre/post blocks, 20 processes per side, +2% upper-bound rule) | 1 | **mains power and an open lid for about 2.5 h** (sleep and battery throttling invalidated two attempts); the script now refuses to run otherwise |
+| 3 | Finalise the 5G.1 report; checkpoint approval and commit | 2 | approval |
+| 4 | 5G.2 bulk conversion (bulk NA mask, strings, single-copy buffers), measured separately against 5G.1 | 3 | approval |
+| 5 | PostgreSQL validation with a disposable container: 10 benchmarks, contract cases, 5B database tests | 3 (can be prepared in parallel with 4) | **no container runtime is installed** on the development machine (checked 2026-12-07: no Docker, Podman or Colima); one must be installed with approval. No institutional databases |
+| 6 | Analytical feasibility study (forecast/fable, tidymodels, mlr3/mlr3db, FeatureExtraction, PatientLevelPrediction, Andromeda, torch) with existing functionality | 3 | checked 2026-12-07: of the seven, only Andromeda (1.2.1) is installed; forecast/fable, tidymodels, mlr3/mlr3db, FeatureExtraction, PatientLevelPrediction, DatabaseConnector/SqlRender and torch are not. **No Java runtime** (needed by DatabaseConnector, hence FeatureExtraction/PLP). torch needs a libtorch download. Installs must go into an isolated OMOPBridge Environment library (user and system libraries untouched), as binary packages, because the local toolchain cannot link compiled code |
+| 6a | Pythonic analytics extension, feasibility experiments first (`docs/proposals/pythonic-analytics-extension.md`): `RObject.pipe`, safe expression value binding, reusable R language objects, DBI batched retrieval (memory, types, cleanup, early termination, transactions verified per driver), explicit write-schema targeting | 3 | experiments before implementation; no Ibis, new dependencies or new layers |
+| 7 | End-to-end clinical prediction demonstration (proposal, then build) | 6 (and 5 for a PostgreSQL run) | gaps found in 6 |
+| 8 | Phase 9 generic capabilities identified by 6–7 (e.g. batched retrieval) | 6, 7 | each with an ADR and tests |
+| 9 | Phases 6–8 (artefacts, Shiny, OmopViewer), 10–12 as planned | — | — |
+
+GitHub Actions remain manual-dispatch only until separately approved.
 
 ### Phase 3 record (verified 2026-12-04)
 
