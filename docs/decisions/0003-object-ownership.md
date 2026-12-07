@@ -10,6 +10,10 @@ Status: accepted (phase 2) · Date: 2026-12-04
   never converted implicitly; they round-trip unchanged through compatible R functions.
 - Metadata (`classes` = explicit `oldClass`, `r_class`, `typeof`, `names`, `dim`,
   `attr()`, `slot()`) is read without converting the value.
+- `native` (Phase 5G.1, ADR 0011) returns the backend's object for the handle (under
+  rpy2, the rpy2 object). `rpy2` is kept as an alias for backwards compatibility. Both
+  are escape hatches outside the API stability guarantees and outside OMOPBridge's
+  locking.
 - `rpy2` exposes the underlying rpy2 object as an escape hatch; raw rpy2 objects are
   also accepted as arguments.
 - Specialised handles (CDMReference, LazyTable, …) are later subclasses/adapters

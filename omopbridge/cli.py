@@ -58,9 +58,9 @@ def doctor(r_home: Optional[str] = None, *, library: Optional[str] = None,
     checks.append(_check("python", OK if py_ok else ERROR,
                          f"{platform.python_version()} ({platform.machine()}) at {sys.executable}",
                          "" if py_ok else "OMOPBridge needs Python >= 3.9"))
-    rpy2 = _module_version("rpy2")
-    checks.append(_check("rpy2", OK if rpy2 else ERROR, rpy2 or "not installed",
-                         "" if rpy2 else "python -m pip install rpy2"))
+    rpy2_version = _module_version("rpy2")   # metadata only: the doctor never imports rpy2 here
+    checks.append(_check("rpy2", OK if rpy2_version else ERROR, rpy2_version or "not installed",
+                         "" if rpy2_version else "python -m pip install rpy2"))
     mode = os.environ.get("RPY2_CFFI_MODE")
     checks.append(_check("rpy2_cffi_mode", OK, mode or "(default)",
                          "" if mode else "if rpy2 fails to load R, try RPY2_CFFI_MODE=ABI"))
@@ -124,7 +124,7 @@ def doctor(r_home: Optional[str] = None, *, library: Optional[str] = None,
         checks.append(_check("target_library", ERROR if protected or not writable else OK, library,
                              "system library is refused; choose an isolated library" if protected
                              else ("" if writable else "create it or choose a writable directory")))
-    if rpy2 and selected is not None:
+    if rpy2_version and selected is not None:
         probe = _embedded_probe(r_home)
         checks.append(_check("embedded_r", OK if probe["ok"] else ERROR,
                              f"R {probe.get('r_version')} at {probe.get('r_home')}" if probe["ok"]

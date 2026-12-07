@@ -26,6 +26,12 @@ drive CDMConnector, but also exposed integer64 and Date conversion faults.
   classes; R warnings are re-issued as Python `RWarning`s.
 - The runtime records its PID; use after `fork()` raises `RuntimeStateError`.
 
+- Phase 5G.1 (ADR 0011): every rpy2 use moved behind OMOPBridge's backend contract;
+  `omopbridge/_rpy2_backend.py` is the only production module that imports rpy2. The
+  decisions above (one embedded R, the neutral converter context, the `call` helper,
+  argument quoting, error capture, the fork guard) are unchanged and now live in
+  `Runtime` (OMOPBridge's) or `Rpy2Backend` (rpy2-specific).
+
 ## Consequences
 Thread-safe in the sense of serialised, not parallel. Multiple R versions or
 conflicting package versions need separate processes (phase 10 workers). Phase 3

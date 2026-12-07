@@ -211,7 +211,16 @@ rules can be added with `register_converter`. The full policy is in
 
 `RObject` exposes `classes`, `r_class`, `typeof`, `names`, `dim`, `attr()`, `slot()`,
 `obj["name"]` / `obj[i]` (0-based) element access, `len()`, `str()` (R's printed form),
-`np.asarray(obj)`, and `rpy2` (the underlying rpy2 object).
+`np.asarray(obj)`, and `native` (the backend's own object; under rpy2, the rpy2 object). The
+older `rpy2` property is kept as an alias. Both are escape hatches: their type is
+backend-specific and outside OMOPBridge's API stability guarantees, and they are not
+covered by OMOPBridge's locking.
+
+**Architecture.** OMOPBridge reaches R only through its own internal backend contract
+(`omopbridge/backend.py`, [ADR 0011](docs/decisions/0011-backend-contract.md)).
+`omopbridge/_rpy2_backend.py` is the only module that imports rpy2; the conversion
+policy, the R helpers, the runtime lock and ownership rules are OMOPBridge's own. rpy2 is
+the only production backend.
 
 ### Data frames, tibbles and lazy tables
 

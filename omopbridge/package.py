@@ -152,7 +152,7 @@ class Package:
     def list_datasets(self) -> List[str]:
         """Datasets shipped with the package (``utils::data(package=)``)."""
         rt = self._runtime
-        lib = rt.ri.NULL if self._lib_loc is None else rt.strs(self._lib_loc)
+        lib = rt.backend.null() if self._lib_loc is None else rt.strs(self._lib_loc)
         items = plain(rt.run("datasets", rt.strs([self.name]), lib))
         items = [] if items is None else (items if isinstance(items, list) else [items])
         return sorted(item.split(" (")[0] for item in items)
@@ -160,7 +160,7 @@ class Package:
     def dataset(self, name: str, *, convert: str = "preserve") -> Any:
         """Load a package dataset without attaching it anywhere."""
         rt = self._runtime
-        lib = rt.ri.NULL if self._lib_loc is None else rt.strs(self._lib_loc)
+        lib = rt.backend.null() if self._lib_loc is None else rt.strs(self._lib_loc)
         items = plain(rt.run("datasets", rt.strs([self.name]), lib)) or []
         items = items if isinstance(items, list) else [items]
         item = name
@@ -334,7 +334,7 @@ class RFunction:
                 names.append(key)
                 if value is conversion.missing:
                     kinds.append("missing")
-                    values.append(rt.ri.NULL)
+                    values.append(rt.backend.null())
                 elif isinstance(value, RObject) and value._expression:
                     kinds.append("code")
                     values.append(rt.check_owned(value))

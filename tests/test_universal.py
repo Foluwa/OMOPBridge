@@ -14,9 +14,9 @@ def test_stats_result_and_equivalence():
     stats = import_package('stats')
     x, y = [23, 25, 28, 30, 32], [20, 22, 24, 26, 28]
     got = stats.t_test(x=x, y=y)
-    raw = configure().ro.packages.importr('stats').t_test(
-        x=configure().ro.IntVector(x), y=configure().ro.IntVector(y))
-    native = configure().ro.r('t.test')(configure().ro.IntVector(x), configure().ro.IntVector(y))
+    raw = configure().backend.ro.packages.importr('stats').t_test(
+        x=configure().backend.ro.IntVector(x), y=configure().backend.ro.IntVector(y))
+    native = configure().backend.ro.r('t.test')(configure().backend.ro.IntVector(x), configure().backend.ro.IntVector(y))
     assert isinstance(got, RObject)
     for key in ('statistic', 'parameter', 'p.value', 'estimate', 'conf.int'):
         a, b = got[key], raw.rx2(key)

@@ -49,7 +49,8 @@ print(json.dumps({"classes": list(test.classes), "coef": coef, "missing": missin
     assert data["coef"] == pytest.approx([48.3, 0.68], rel=1e-12)
     assert data["missing"] == list(OMOP_PACKAGES)  # really absent from this environment
     assert not set(OMOP_PACKAGES) & set(data["loaded"])
-    assert data["modules"] == ["omopbridge", "omopbridge.compatibility", "omopbridge.conversion",
+    assert data["modules"] == ["omopbridge", "omopbridge._rpy2_backend", "omopbridge.backend",
+                               "omopbridge.compatibility", "omopbridge.conversion",
                                "omopbridge.environment",
                                "omopbridge.exceptions", "omopbridge.introspection",
                                "omopbridge.objects", "omopbridge.package", "omopbridge.runtime"]

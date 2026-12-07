@@ -15,7 +15,7 @@ class RObject:
     __slots__ = ("_value", "_runtime", "_expression", "_info")
 
     def __del__(self) -> None:
-        """Release the R handle under the R lock (rpy2 itself releases without one).
+        """Release the R handle under the R lock (the backend itself may release without one).
 
         If another thread holds the lock, the handle is queued on the runtime and released
         when that thread's outermost session exits (or here, if the lock was released
@@ -86,9 +86,22 @@ class RObject:
         return list(self._inspect()["attrs"])
 
     @property
+    def native(self) -> Any:
+        """The backend's own object for this value (escape hatch).
+
+        Under the default (and only production) backend this is the rpy2 object, the same
+        as :attr:`rpy2`. Its type depends on the backend and is outside OMOPBridge's API
+        stability guarantees. Objects obtained here are not covered by OMOPBridge's
+        locking: rpy2 releases them on whatever thread drops the last reference."""
+        rt = self._runtime
+        return rt.backend.native(rt.check_owned(self))
+
+    @property
     def rpy2(self) -> Any:
-        """The underlying rpy2 object (escape hatch for direct rpy2 use)."""
-        return self._runtime.check_owned(self)
+        """The underlying rpy2 object (escape hatch; kept for backwards compatibility).
+
+        Same as :attr:`native` under the rpy2 backend."""
+        return self.native
 
     def _call(self, helper: str) -> List[Any]:
         from .runtime import plain
@@ -122,7 +135,7 @@ class RObject:
     def __getitem__(self, key: Any) -> Any:
         """``obj['name']`` is R ``obj[['name']]``; ``obj[i]`` is 0-based ``obj[[i + 1]]``."""
         from .conversion import wrap
-        from .runtime import plain
+        from .runtime import plain, record
         rt = self._runtime
         if isinstance(key, str):
             r_key = rt.strs([key])
@@ -136,10 +149,10 @@ class RObject:
             raise TypeError("RObject keys must be str (name) or int (0-based position)")
         with rt.session():   # the result record is R memory: read it under the R lock
             res = rt.run("element", rt.check_owned(self), r_key)
-            fields = dict(zip(res.names, res))
+            fields = record(rt.backend, res)
             if not plain(fields["found"]):
                 raise KeyError(key) if isinstance(key, str) else IndexError(key)
-            return wrap(fields.get("value", rt.ri.NULL), rt)
+            return wrap(fields.get("value", rt.backend.null()), rt)
 
     def __iter__(self) -> Iterator[Any]:
         for i in range(len(self)):

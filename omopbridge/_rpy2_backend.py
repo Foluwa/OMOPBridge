@@ -1,0 +1,226 @@
+"""The rpy2 implementation of OMOPBridge's backend contract (Phase 5G.1; ADR 0011).
+
+This is the only production module that imports rpy2. The code here was moved out of
+``runtime.py`` and ``conversion.py`` unchanged in behaviour: the same rpy2 constructors,
+the same per-element work and the same bulk paths. See :mod:`omopbridge.backend` for the
+contract and its rules on handles, lifetime, buffers, threads and errors.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+
+from .backend import BackendRError, BackendUnavailableError
+
+# Name of the no-op that replaces rpy2's release function in a forked child.
+FORK_NO_RELEASE = "_omopbridge_no_release_in_forked_child"
+
+
+class Rpy2Backend:
+    """R through rpy2 (ABI or API mode). The default and only production backend."""
+
+    name = "rpy2"
+
+    def __init__(self) -> None:
+        self.ri: Any = None
+        self.ro: Any = None
+        self.lock: Any = None
+        self._as_call: Any = None
+        self._fork_guard = False
+
+    # -- lifecycle --------------------------------------------------------------------------
+    def already_started(self) -> bool:
+        try:
+            from rpy2.rinterface_lib import embedded
+            return bool(embedded.isinitialized())
+        except Exception:
+            return False
+
+    def start(self) -> None:
+        try:
+            import rpy2.rinterface as ri
+            import rpy2.robjects as ro
+            from rpy2.robjects import conversion, default_converter
+            import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)
+            from rpy2.rinterface_lib.embedded import RRuntimeError
+        except Exception as exc:  # rpy2 raises various types when R is absent
+            raise BackendUnavailableError(
+                "OMOPBridge requires R and rpy2. Install R (https://cran.r-project.org), "
+                "then `python -m pip install rpy2`. If R is installed but not found, "
+                "set R_HOME. Underlying error: " + str(exc)) from exc
+        from rpy2.rinterface_lib import openrlib
+        self.ri, self.ro = ri, ro
+        self.lock = openrlib.rlock            # rpy2's process-wide re-entrant R lock
+        self._conversion, self._converter = conversion, default_converter
+        self._RRuntimeError = RRuntimeError
+        self._NULL = ri.NULL
+        self._Sexp = ri.Sexp
+        T = ri.RTYPES
+        self._types = {T.NILSXP: "NULL", T.LGLSXP: "logical", T.INTSXP: "integer", T.REALSXP: "double",
+                       T.CPLXSXP: "complex", T.STRSXP: "character", T.VECSXP: "list", T.RAWSXP: "raw",
+                       T.CLOSXP: "closure", T.BUILTINSXP: "builtin", T.SPECIALSXP: "special",
+                       T.ENVSXP: "environment", T.SYMSXP: "symbol", T.LANGSXP: "language",
+                       T.PROMSXP: "promise", T.EXPRSXP: "expression", T.EXTPTRSXP: "externalptr",
+                       T.S4SXP: "S4", T.LISTSXP: "pairlist", T.CHARSXP: "char",
+                       T.BCODESXP: "bytecode", T.WEAKREFSXP: "weakref", T.DOTSXP: "..."}
+        self._quote_types = (T.LANGSXP, T.SYMSXP, T.PROMSXP)
+        self._na = {"logical": ri.NA_Logical, "integer": ri.NA_Integer, "double": ri.NA_Real,
+                    "complex": ri.NA_Complex, "character": ri.NA_Character}
+        self._na_scalar = (ri.NA_Logical, ri.NA_Integer, ri.NA_Character)
+        self._ctor = {"logical": ro.BoolVector, "integer": ro.IntVector, "double": ro.FloatVector,
+                      "complex": ro.ComplexVector, "character": ro.StrVector, "list": ri.ListSexpVector}
+        self._fork_guard = _fork_guard_compatible()
+
+    def info(self) -> Dict[str, Any]:
+        try:
+            from importlib.metadata import version
+            v: Optional[str] = version("rpy2")
+        except Exception:
+            v = None
+        return {"backend": self.name, "rpy2": v, "rpy2_cffi_mode": os.environ.get("RPY2_CFFI_MODE")}
+
+    def session(self) -> Any:
+        return self._conversion.localconverter(self._converter)
+
+    def fork_guard_available(self) -> bool:
+        return self._fork_guard
+
+    def disable_release_in_forked_child(self) -> bool:
+        return disable_release_in_forked_child()
+
+    # -- evaluation -------------------------------------------------------------------------
+    def eval_source(self, code: str) -> Any:
+        try:
+            return self.ro.r(code)
+        except self._RRuntimeError as exc:
+            raise BackendRError(str(exc)) from None
+
+    def member(self, env: Any, name: str) -> Any:
+        return env[name]
+
+    def _quoted(self, value: Any) -> Any:
+        """rpy2 inlines argument values into the call it evaluates, so a language object or
+        symbol would be *evaluated* instead of passed. Wrap those in quote()."""
+        if isinstance(value, self._Sexp) and value.typeof in self._quote_types:
+            if self._as_call is None:
+                self._as_call = self.ri.baseenv["as.call"]
+            return self._as_call(self.ri.ListSexpVector([self.ri.SexpSymbol("quote"), value]))
+        return value
+
+    def call(self, fn: Any, args: Sequence[Any], quote: bool = True) -> Any:
+        try:
+            if quote:
+                return fn(*[self._quoted(a) for a in args])
+            return fn(*args)
+        except self._RRuntimeError as exc:
+            raise BackendRError(str(exc)) from None
+
+    # -- construction -----------------------------------------------------------------------
+    def null(self) -> Any:
+        return self._NULL
+
+    def vector(self, kind: str, values: Sequence[Any], coerce: Optional[Callable[[Any], Any]] = None,
+               has_na: bool = True, mask: Optional[Sequence[Any]] = None) -> Any:
+        """See :meth:`omopbridge.backend.RBackend.vector`. Extensions used to keep one pass:
+        ``has_na=False`` declares that ``values`` contain no NA (no NA mapping); ``mask``
+        gives NA positions instead of ``None`` elements."""
+        ctor = self._ctor[kind]
+        if kind == "list":
+            return ctor(list(values))
+        if mask is not None:
+            na = self._na[kind]
+            if coerce is None:
+                return ctor([na if m else v for v, m in zip(values, mask)])
+            return ctor([na if m else coerce(v) for v, m in zip(values, mask)])
+        if not has_na:
+            return ctor(values if coerce is None else [coerce(v) for v in values])
+        na = self._na[kind]
+        if coerce is None:
+            return ctor([na if v is None else v for v in values])
+        return ctor([na if v is None else coerce(v) for v in values])
+
+    def vector_from_array(self, kind: str, array: Any) -> Any:
+        return self._ctor[kind](array)
+
+    def double_from_bytes(self, buf: memoryview) -> Any:
+        return self.ri.FloatSexpVector.from_memoryview(buf)   # copies the exact bit patterns
+
+    # -- introspection ----------------------------------------------------------------------
+    def is_handle(self, value: Any) -> bool:
+        return isinstance(value, self._Sexp)
+
+    def is_null(self, handle: Any) -> bool:
+        return handle is self._NULL or handle is None
+
+    def typeof(self, handle: Any) -> str:
+        return self._types.get(handle.typeof, str(handle.typeof))
+
+    def names(self, handle: Any) -> Optional[List[Optional[str]]]:
+        n = handle.names
+        if n is self._NULL:
+            return None
+        na = self._na["character"]
+        return [None if v is na else v for v in n]
+
+    def length(self, handle: Any) -> int:
+        return len(handle)
+
+    def item(self, handle: Any, index: int) -> Any:
+        return handle[index]
+
+    def iter_values(self, handle: Any) -> Iterator[Any]:
+        return iter(handle)
+
+    def values(self, handle: Any, coerce: Optional[Callable[[Any], Any]] = None) -> List[Any]:
+        na = (self._na["complex"],) if handle.typeof == self.ri.RTYPES.CPLXSXP else self._na_scalar
+        if coerce is None:
+            return [None if any(v is m for m in na) else v for v in handle]
+        return [None if any(v is m for m in na) else coerce(v) for v in handle]
+
+    def buffer(self, handle: Any) -> memoryview:
+        return handle.memoryview()
+
+    # -- console ----------------------------------------------------------------------------
+    def set_console(self, out: Optional[Callable[[str], None]], err: Optional[Callable[[str], None]]) -> None:
+        from rpy2.rinterface_lib import callbacks
+        if not hasattr(callbacks, "_omopbridge_defaults"):
+            callbacks._omopbridge_defaults = (callbacks.consolewrite_print,
+                                              callbacks.consolewrite_warnerror)
+        if out is None or err is None:
+            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = callbacks._omopbridge_defaults
+        else:
+            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = out, err
+
+    # -- escape hatch -----------------------------------------------------------------------
+    def native(self, handle: Any) -> Any:
+        return handle
+
+
+# -- fork safety (private rpy2 internals, isolated here) -------------------------------------
+# rpy2's object finalisers call R_ReleaseObject through rinterface_lib._rinterface_capi._release,
+# without a lock and on any thread, including during a forked child's garbage collection or
+# interpreter shutdown. A forked child must never touch the parent's R, so the child replaces
+# that private function with a no-op. This depends on rpy2 internals: _fork_guard_compatible()
+# checks them at start, tests/test_rpy2_backend.py pins the behaviour, and Runtime warns if the
+# check fails.
+def _fork_guard_compatible() -> bool:
+    try:
+        from rpy2.rinterface_lib import _rinterface_capi as capi
+        return callable(getattr(capi, "_release", None))
+    except Exception:
+        return False
+
+
+def disable_release_in_forked_child() -> bool:
+    """Replace rpy2's release function with a no-op (call only in a forked child)."""
+    try:
+        from rpy2.rinterface_lib import _rinterface_capi as capi
+        if not callable(getattr(capi, "_release", None)):
+            return False
+
+        def _omopbridge_no_release_in_forked_child(cdata: Any) -> None:
+            return None
+        capi._release = _omopbridge_no_release_in_forked_child
+        return True
+    except Exception:   # rpy2 internals changed: nothing safer is possible in a child
+        return False

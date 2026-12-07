@@ -9,6 +9,7 @@ import warnings
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
+from .backend import BackendRError, BackendUnavailableError, RBackend
 from .exceptions import (InvalidHandleError, PackageInstallError, PackageLoadError,
                          PackageNotFoundError, PackageVersionError, RExecutionError,
                          RuntimeSelectionError, RuntimeStateError, RuntimeUnavailableError,
@@ -16,33 +17,30 @@ from .exceptions import (InvalidHandleError, PackageInstallError, PackageLoadErr
 
 # _LOCK only serialises creation of the runtime. Once R is running, every interaction with
 # R (calls, conversion, reads of R-owned memory, construction of R vectors) happens inside
-# Runtime.session(), which holds Runtime.lock: rpy2's own process-wide re-entrant lock
-# (rpy2.rinterface_lib.openrlib.rlock), so OMOPBridge and rpy2's internally locked
-# operations share one lock and cannot deadlock on lock ordering. Threading model: see
-# Runtime docstring.
+# Runtime.session(), which holds Runtime.lock: the backend's own process-wide re-entrant
+# lock (for rpy2, rinterface_lib.openrlib.rlock), so OMOPBridge and the backend's internally
+# locked operations share one lock and cannot deadlock on lock ordering. Threading model:
+# see Runtime docstring. The backend contract: omopbridge.backend (ADR 0011).
 _LOCK = threading.RLock()
 _RUNTIME: Optional["Runtime"] = None
 _TLS = threading.local()   # per-thread session depth (nested sessions are cheap)
 _FORKED_CHILD = False      # set in a forked child (see _no_r_release_in_forked_child)
 
 
-def _no_r_release_in_forked_child() -> None:
-    """os.register_at_fork(after_in_child=...): a forked child must never release R objects
-    it inherited from the parent. RObject defers its own handles there, but rpy2's object
-    finalisers would still call R_ReleaseObject during the child's garbage collection or
-    interpreter shutdown; replace rpy2's release function with a no-op in the child only.
-    (The child cannot use R anyway: every session raises RuntimeStateError, including a
-    nested one entered from a session that was active when the process forked.)"""
+def _after_fork_in_child() -> None:
+    """os.register_at_fork(after_in_child=...): a forked child must never use R or release R
+    objects it inherited from the parent. Mark the process (every session then raises
+    RuntimeStateError, including a nested one entered from a session that was active when
+    the process forked) and let the backend disable its own release of inherited objects
+    (which would otherwise happen during the child's garbage collection or shutdown)."""
     global _FORKED_CHILD
     _FORKED_CHILD = True
-    try:
-        from rpy2.rinterface_lib import _rinterface_capi as capi
-
-        def _omopbridge_no_release_in_forked_child(cdata: Any) -> None:
-            return None
-        capi._release = _omopbridge_no_release_in_forked_child
-    except Exception:   # rpy2 internals changed: nothing safer is possible in a child
-        pass
+    backend = getattr(Runtime, "_fork_backend", None)
+    if backend is not None:
+        try:
+            backend.disable_release_in_forked_child()
+        except Exception:   # nothing safer is possible in a child
+            pass
 
 _PACKAGE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$")
 
@@ -308,15 +306,18 @@ class Runtime:
 
     There is exactly one embedded R per process; obtain it with :func:`configure`.
 
+    R is reached only through ``self.backend`` (an :class:`omopbridge.backend.RBackend`;
+    the only production backend is rpy2, see ADR 0011).
+
     **Threading model.** R is single-threaded and rpy2 is not thread-safe.
     OMOPBridge serialises every R interaction made through its API (function calls,
     result conversion, object inspection, element access, vector construction) with
-    one re-entrant process-wide lock, shared with rpy2. Using OMOPBridge from several
+    one re-entrant process-wide lock, shared with the backend. Using OMOPBridge from several
     threads is therefore *serialised*, not parallel. One upstream limitation remains:
     rpy2 releases an R object (``R_ReleaseObject``) when Python drops its last reference,
     on whatever thread that happens, without a lock. OMOPBridge defers the release of
     objects it hands out (``RObject``) to a point where the lock is held, but rpy2
-    objects you obtain through the ``.rpy2`` escape hatch are not covered. For parallel R
+    objects you obtain through the ``.native``/``.rpy2`` escape hatches are not covered. For parallel R
     work, use separate processes (multiprocessing with the 'spawn' start method).
 
     **Fork safety.** Do not fork after R has started. In a forked child, every R
@@ -325,50 +326,44 @@ class Runtime:
     """
 
     def __init__(self, r_home: Optional[str] = None) -> None:
+        from ._rpy2_backend import Rpy2Backend
+        self.backend: RBackend = Rpy2Backend()   # the one production backend (ADR 0011)
         if r_home:
-            # rpy2 locates R through R_HOME when it initialises; must precede the import.
-            try:
-                from rpy2.rinterface_lib import embedded
-                already = embedded.isinitialized()
-            except Exception:
-                already = False
-            if already:
-                raise RuntimeStateError("rpy2 already initialised an embedded R in this process; "
-                                        "R cannot be selected any more. Use a new process.")
+            # the backend locates R through R_HOME when it starts; must precede the start.
+            if self.backend.already_started():
+                raise RuntimeStateError(f"{self.backend.name} already initialised an embedded R in "
+                                        "this process; R cannot be selected any more. Use a new process.")
             os.environ["R_HOME"] = r_home
         try:
-            import rpy2.rinterface as ri
-            import rpy2.robjects as ro
-            from rpy2.robjects import conversion, default_converter
-            import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)
-            from rpy2.rinterface_lib.embedded import RRuntimeError
-        except Exception as exc:  # rpy2 raises various types when R is absent
-            raise RuntimeUnavailableError(
-                "OMOPBridge requires R and rpy2. Install R (https://cran.r-project.org), "
-                "then `python -m pip install rpy2`. If R is installed but not found, "
-                "set R_HOME. Underlying error: " + str(exc)) from exc
-        from rpy2.rinterface_lib import openrlib
-        self.ri, self.ro = ri, ro
-        self.lock = openrlib.rlock            # rpy2's process-wide re-entrant R lock (see _LOCK)
+            self.backend.start()
+        except BackendUnavailableError as exc:
+            raise RuntimeUnavailableError(str(exc)) from exc.__cause__
+        self.lock = self.backend.lock         # the backend's process-wide re-entrant R lock (see _LOCK)
         self._pending: List[Any] = []         # R handles released later, under the lock
         if hasattr(os, "register_at_fork") and not getattr(Runtime, "_fork_hook", False):
-            os.register_at_fork(after_in_child=_no_r_release_in_forked_child)
+            os.register_at_fork(after_in_child=_after_fork_in_child)
             Runtime._fork_hook = True
-        self.conversion = conversion
-        self.converter = default_converter
-        self.RRuntimeError = RRuntimeError
+        Runtime._fork_backend = self.backend
+        if not self.backend.fork_guard_available():
+            warnings.warn(f"{self.backend.name}: cannot verify that forked child processes never "
+                          "release inherited R objects with this backend version; do not fork "
+                          "after R has started", RuntimeWarning, stacklevel=2)
         self.pid = os.getpid()
         self.console = None
         self.set_console(os.environ.get("OMOPBRIDGE_R_CONSOLE", "stream"))
         with self.session():
-            self._h = ro.r(_HELPERS)
+            try:
+                self._h = self.backend.eval_source(_HELPERS)
+            except BackendRError as exc:
+                raise RExecutionError(str(exc).strip(), r_message=str(exc).strip()) from None
         self._helpers: Dict[str, Any] = {}
         session = plain(self.run("session"), self)
         self.r_home: str = os.path.realpath(session["home"])
         self.r_version: str = session["version"].split()[2]
         self.environment: Any = None
         if r_home and self.r_home != os.path.realpath(r_home):
-            raise RuntimeStateError(f"requested R at {r_home} but rpy2 loaded R at {self.r_home}")
+            raise RuntimeStateError(f"requested R at {r_home} but {self.backend.name} loaded R at "
+                                    f"{self.r_home}")
 
     def set_console(self, mode: str = "stream") -> None:
         """Choose how R's console output reaches Python.
@@ -388,10 +383,6 @@ class Runtime:
         variable ``OMOPBRIDGE_R_CONSOLE`` sets the initial mode.
         """
         import sys
-        from rpy2.rinterface_lib import callbacks
-        if not hasattr(callbacks, "_omopbridge_defaults"):
-            callbacks._omopbridge_defaults = (callbacks.consolewrite_print,
-                                              callbacks.consolewrite_warnerror)
         if mode == "stream":
             def _out(s: str) -> None:
                 sys.stdout.write(s)
@@ -400,10 +391,9 @@ class Runtime:
             def _err(s: str) -> None:
                 sys.stderr.write(s)
                 sys.stderr.flush()
-            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = _out, _err
-        elif mode == "rpy2":
-            callbacks.consolewrite_print, callbacks.consolewrite_warnerror = \
-                callbacks._omopbridge_defaults
+            self.backend.set_console(_out, _err)
+        elif mode == "rpy2":                       # the backend's default handlers (public name)
+            self.backend.set_console(None, None)
         else:
             raise ValueError(f"console mode must be 'stream' or 'rpy2', not {mode!r}")
         self.console = mode
@@ -429,7 +419,7 @@ class Runtime:
 
     def package_status(self, name: str, lib_loc: Optional[Sequence[str]]) -> Dict[str, Any]:
         """Where a package is installed (in search order) and whether/which version is loaded."""
-        lib = self.ri.NULL if lib_loc is None else self.strs(list(lib_loc))
+        lib = self.backend.null() if lib_loc is None else self.strs(list(lib_loc))
         st = plain(self.run("package_status", self.strs([name]), lib), self)
         st["libs"], st["versions"] = _as_list(st["libs"]), _as_list(st["versions"])
         return st
@@ -437,7 +427,7 @@ class Runtime:
     # -- execution primitives -------------------------------------------------
     @contextmanager
     def session(self) -> Iterator["Runtime"]:
-        """Hold the R lock and rpy2's neutral (non-pandas) converter.
+        """Hold the R lock and enter the backend's session (rpy2: its neutral converter).
 
         Re-entrant: a nested session on the same thread only counts depth, so wrapping
         every R-touching entry point costs almost nothing. The outermost session checks
@@ -459,7 +449,7 @@ class Runtime:
             raise RuntimeStateError(
                 "The embedded R runtime was initialised in another process (fork). "
                 "Use a fresh process (multiprocessing 'spawn') for parallel R work.")
-        with self.lock, self.conversion.localconverter(self.converter):
+        with self.lock, self.backend.session():
             _TLS.depth = 1
             try:
                 self._drain_pending()              # releases deferred while another thread held the lock
@@ -502,38 +492,25 @@ class Runtime:
     def strs(self, values: Sequence[Any]) -> Any:
         """An R character vector built under the R lock (helper arguments)."""
         with self.session():
-            return self.ro.StrVector(list(values))
+            return self.backend.vector("character", list(values), has_na=False)
 
     def ints(self, values: Sequence[int]) -> Any:
         """An R integer vector built under the R lock (helper arguments)."""
         with self.session():
-            return self.ro.IntVector(list(values))
+            return self.backend.vector("integer", list(values), has_na=False)
 
     def helper(self, name: str):
         fn = self._helpers.get(name)
         if fn is None:
-            fn = self._helpers[name] = self._h[name]
+            fn = self._helpers[name] = self.backend.member(self._h, name)
         return fn
-
-    def _quoted(self, value: Any) -> Any:
-        """rpy2 inlines argument values into the call it evaluates, so a language
-        object or symbol would be *evaluated* instead of passed. Wrap those in
-        quote() so helpers always receive the object itself."""
-        ri = self.ri
-        if isinstance(value, ri.Sexp) and value.typeof in (
-                ri.RTYPES.LANGSXP, ri.RTYPES.SYMSXP, ri.RTYPES.PROMSXP):
-            as_call = self._helpers.get("as.call")
-            if as_call is None:
-                as_call = self._helpers["as.call"] = ri.baseenv["as.call"]
-            return as_call(ri.ListSexpVector([ri.SexpSymbol("quote"), value]))
-        return value
 
     def run(self, name: str, *args: Any) -> Any:
         """Run an internal helper, translating R errors to RExecutionError."""
         with self.session():
             try:
-                return self.helper(name)(*[self._quoted(a) for a in args])
-            except self.RRuntimeError as exc:
+                return self.backend.call(self.helper(name), args)   # language args quoted
+            except BackendRError as exc:
                 raise RExecutionError(str(exc).strip(), r_message=str(exc).strip()) from None
 
     def call(self, package: Optional[str], name: str, fun: Any,
@@ -543,26 +520,28 @@ class Runtime:
         R errors raise :class:`RExecutionError` with the original condition message,
         call and classes; R warnings are re-issued as :class:`RWarning`.
         """
-        ri, ro = self.ri, self.ro
+        be = self.backend
         label = f"{package}::{name}" if package else name
         with self.session():
-            res = self.helper("call")(
-                ri.NULL if package is None else ro.StrVector([package]),
-                ro.StrVector([name]),
-                ri.NULL if fun is None else fun,
-                ro.StrVector(list(arg_names)),
-                ri.ListSexpVector(list(arg_values)),
-                ro.StrVector(list(arg_kinds)))
-            fields = dict(zip(res.names, res))
-            for message in fields.get("warnings", ()):
-                warnings.warn(f"{label}: {message}", RWarning, stacklevel=4)
-            if not bool(fields["ok"][0]):
-                message = str(fields["message"][0])
-                r_call = str(fields["call"][0])
+            res = be.call(self.helper("call"), (
+                be.null() if package is None else be.vector("character", [package], has_na=False),
+                be.vector("character", [name], has_na=False),
+                be.null() if fun is None else fun,
+                be.vector("character", list(arg_names), has_na=False),
+                be.vector("list", list(arg_values)),
+                be.vector("character", list(arg_kinds), has_na=False)), quote=False)
+            fields = record(be, res)
+            if "warnings" in fields:
+                for message in be.values(fields["warnings"]):
+                    warnings.warn(f"{label}: {message}", RWarning, stacklevel=4)
+            if not bool(be.values(fields["ok"])[0]):
+                message = str(be.values(fields["message"])[0])
+                r_call = str(be.values(fields["call"])[0])
                 where = f" in {r_call}" if r_call else ""
                 raise RExecutionError(f"R error{where}: {message}", r_message=message, r_call=r_call,
-                                      r_classes=[str(c) for c in fields["classes"]], function=label)
-            return fields.get("value", ri.NULL)
+                                      r_classes=[str(c) for c in be.values(fields["classes"])],
+                                      function=label)
+            return fields.get("value", be.null())
 
     def check_owned(self, obj: Any) -> Any:
         if obj._runtime is not self:
@@ -643,7 +622,7 @@ class Runtime:
                 if not search or os.path.realpath(search[0]) != target:
                     paths = [target] + [p for p in search if os.path.realpath(p) != target]
         lib = None if paths is None else self.strs(paths)
-        res = plain(self.run("load_namespace", self.strs([name]), lib or self.ri.NULL))
+        res = plain(self.run("load_namespace", self.strs([name]), lib or self.backend.null()))
         if not res["ok"]:
             if not res["installed"]:
                 where = " in " + ", ".join(lib) if lib is not None else ""
@@ -681,6 +660,7 @@ class Runtime:
         """Runtime details useful for bug reports and reproducibility records."""
         from importlib import import_module
         session = plain(self.run("session"))
+        backend_info = self.backend.info()
         optional = {}
         for mod in ("numpy", "pandas"):
             try:
@@ -691,8 +671,7 @@ class Runtime:
             "python": platform.python_version(),
             "platform": platform.platform(),
             "omopbridge": _distribution_version("omopbridge"),
-            "rpy2": _distribution_version("rpy2"),
-            "rpy2_cffi_mode": os.environ.get("RPY2_CFFI_MODE"),
+            **{k: v for k, v in backend_info.items() if k != "backend"},   # rpy2, rpy2_cffi_mode
             "r_version": session["version"],
             "r_home": session["home"],
             "environment": None if self.environment is None else {
@@ -702,6 +681,7 @@ class Runtime:
             "r_lib_paths": _as_list(session["lib_paths"]),
             "bit64_available": session["bit64"],
             **optional,
+            "backend": backend_info.get("backend"),
         }
 
 
@@ -727,26 +707,32 @@ def plain(sexp: Any, rt: Optional["Runtime"] = None) -> Any:
     """
     rt = rt or configure()
     with rt.session():
-        return _plain(sexp, rt.ri)
+        return _plain(sexp, rt.backend)
 
 
-def _plain(sexp: Any, ri: Any) -> Any:
-    if sexp is ri.NULL or sexp is None:
+_PLAIN_ATOMIC = {"logical": bool, "integer": int, "double": float, "character": str}
+
+
+def _plain(sexp: Any, be: "RBackend") -> Any:
+    if sexp is None or be.is_null(sexp):
         return None
-    t = sexp.typeof
-    if t == ri.RTYPES.VECSXP:
-        names = sexp.names
-        items = [_plain(v, ri) for v in sexp]
-        if names is not ri.NULL and all(names):
-            return dict(zip(list(names), items))
+    t = be.typeof(sexp)
+    if t == "list":
+        names = be.names(sexp)
+        items = [_plain(v, be) for v in be.iter_values(sexp)]     # iteration, as before 5G.1
+        if names is not None and all(names):
+            return dict(zip(names, items))
         return items
-    na = (ri.NA_Logical, ri.NA_Integer, ri.NA_Character)
-    if t in (ri.RTYPES.LGLSXP, ri.RTYPES.INTSXP, ri.RTYPES.REALSXP, ri.RTYPES.STRSXP):
-        conv = {ri.RTYPES.LGLSXP: bool, ri.RTYPES.INTSXP: int,
-                ri.RTYPES.REALSXP: float, ri.RTYPES.STRSXP: str}[t]
-        vals = [None if any(v is m for m in na) else conv(v) for v in sexp]
+    conv = _PLAIN_ATOMIC.get(t)
+    if conv is not None:
+        vals = be.values(sexp, conv)
         return vals[0] if len(vals) == 1 else vals
     return sexp
+
+
+def record(be: "RBackend", sexp: Any) -> Dict[str, Any]:
+    """A helper's result record (named R list) as {name: element handle}."""
+    return dict(zip(be.names(sexp) or [], be.iter_values(sexp)))   # iteration, as before 5G.1
 
 
 def configure(*, r_home: Optional[str] = None, r_version: Any = None,

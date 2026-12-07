@@ -1,10 +1,11 @@
 # Phase 5G (proposed): Backend abstraction and dependency isolation
 
-> **Not implemented.** This is an approved design. None of it exists in the code yet,
-> including `backend.py`, `_rpy2_backend.py` and `RObject.native`. Implementation starts
-> after the pre-5G remediation (`docs/audits/pre-phase5g-remediation.md`).
+> **Phase 5G.1 implemented (2026-12-06, awaiting review):** `backend.py`,
+> `_rpy2_backend.py` and `RObject.native` exist; see ADR 0011 and
+> `docs/audits/phase5g1-implementation-report.md`. **Phase 5G.2** (the bulk-conversion
+> optimisation in section 2b) is **not started**.
 
-Status: **approved (2026-12-05), not started.** It sits after Phase 5F and before
+Status: **approved (2026-12-05); 5G.1 implemented, 5G.2 not started.** It sits after Phase 5F and before
 Phase 6. Audit date: 2026-12-05 (code at the Phase 5E state).
 
 **Prerequisites before any 5G code changes:**

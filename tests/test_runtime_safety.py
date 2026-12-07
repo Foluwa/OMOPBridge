@@ -100,7 +100,7 @@ def test_handles_released_while_another_thread_holds_the_lock_are_deferred():
     rt.lock.acquire()                         # this thread holds the lock ...
     try:
         # build the object here (we hold the lock, re-entrantly); drop it in another thread
-        obj = RObject(rt.ri.IntSexpVector(list(range(1000))), rt)
+        obj = RObject(rt.backend.ri.IntSexpVector(list(range(1000))), rt)
         box = [obj]
         del obj
         t = threading.Thread(target=lambda: (box.clear(), gc.collect()))
