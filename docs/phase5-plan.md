@@ -8,7 +8,7 @@ Status (updated 2026-12-05):
 | 5C | **implemented and verified** (2026-12-04/05): nine analytical package benchmarks against native R, a strict spec validator, and the examples restructured into eight notebooks plus two Quarto reports; see the 5C record |
 | 5E | **implemented** (2026-12-05): performance and scalability framework, and the first runs from GiBleed to 1M on the 16 GB development machine; see "5E: Scalability and performance". 10M is configured but optional (needs a larger machine). |
 | 5F | **implemented** (2026-12-05): run manifests with package provenance, a validation lockfile, credential hygiene tests, validation levels per package, and a reproduction guide; see the 5F record |
-| 5G | **5G.1 implemented, awaiting review** (backend contract and rpy2 isolation, `RObject.native`; ADR 0011, `docs/audits/phase5g1-implementation-report.md`). **5G.2 (bulk conversion) not started.** Proposal: `docs/phase5g-backend-abstraction-proposal.md`; pre-5G remediation: `docs/audits/pre-phase5g-remediation.md` |
+| 5G | **5G.1 implemented, awaiting review** (backend contract and rpy2 isolation, `RObject.native`; ADR 0011, `docs/audits/phase5g1-implementation-report.md`). **5G.1 committed (`13f879c`); 5G.2 (bulk conversion) implemented, awaiting review** (`docs/audits/phase5g2-implementation-report.md`). Proposal: `docs/phase5g-backend-abstraction-proposal.md`; pre-5G remediation: `docs/audits/pre-phase5g-remediation.md` |
 | PostgreSQL | not validated (no disposable server supplied) |
 | Phase 6 | not started |
 

@@ -69,8 +69,13 @@ class FakeBackend:
             return FakeHandle(kind, [f(v) for v in values])
         return FakeHandle(kind, [None if v is None else f(v) for v in values])
 
-    def vector_from_array(self, kind, array):
-        return FakeHandle(kind, array.tolist())
+    def vector_from_array(self, kind, array, na=None):
+        vals = array.tolist()
+        if kind == "logical":
+            vals = [bool(v) for v in vals]
+        if na is not None:
+            vals = [None if m else v for v, m in zip(vals, na.tolist())]
+        return FakeHandle(kind, vals)
 
     def double_from_bytes(self, buf):
         return FakeHandle("double", memoryview(bytes(buf)).cast("d").tolist())

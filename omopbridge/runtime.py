@@ -233,8 +233,24 @@ local({
       ordered = is.ordered(x),
       tzone = attr(x, "tzone", exact = TRUE),
       data_frame = df,
+      # strings R refuses to translate to text (Encoding "bytes"): reading them element by
+      # element aborts the embedded R, so conversion refuses them (Phase 5G.2 finding)
+      bytes_encoded = type == "character" && any(Encoding(unclass(x)) == "bytes"),
       auto_rownames = if (df) .row_names_info(x) < 0L else NA,
       rownames = if (df && .row_names_info(x) >= 0L) as.character(row.names(x)) else NULL)
+  }
+
+  # Bulk character transfer (Phase 5G.2): one UTF-8 byte buffer, packed into an integer
+  # vector in native byte order (readable as one buffer), plus each element's byte length.
+  # NA elements are sent as "" (the caller applies inspect's NA mask).
+  h$utf8_pack <- function(x) {
+    y <- enc2utf8(unclass(x))
+    y[is.na(y)] <- ""
+    raw <- charToRaw(paste(y, collapse = ""))
+    pad <- (4L - length(raw) %% 4L) %% 4L
+    list(data = readBin(c(raw, as.raw(rep(0L, pad))), "integer", n = (length(raw) + pad) %/% 4L,
+                        size = 4L, endian = .Platform$endian),
+         nbytes = length(raw), n = nchar(y, type = "bytes"))
   }
 
   h$make_data_frame <- function(cols, col_names, nrow, row_names) {

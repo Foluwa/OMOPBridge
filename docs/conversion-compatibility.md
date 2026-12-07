@@ -17,7 +17,7 @@ conversion); **not yet validated**.
 | lossless | 35 |
 | supported with documented representation limitations | 25 |
 | preserved as a native R object | 9 |
-| explicitly unsupported | 7 |
+| explicitly unsupported | 8 |
 | not yet validated | 2 |
 
 Conversion findings F-1 to F-7 (2026-12-05) and their resolution: F-1 explicit difftime
@@ -80,6 +80,7 @@ use Series.dt.date (no midnight inference).
 | `character-from-r` | R → Python | character (UTF-8, emoji, empty) → str / object arrays | to_python(); to_python(converter='numpy'); to_pandas() / to_python(converter='pandas') | lossless | — | NA → None | — | — | `tests/test_conversion_contract.py::test_contract[character-from-r]` |
 | `character-to-r` | Python → R | str, NumPy U/S, pandas object/string → character (UTF-8) | automatic argument conversion; r.vector(values, kind) | lossless | — | None / pd.NA → NA | — | NumPy S (bytes) must be valid UTF-8 | `tests/test_conversion_contract.py::test_contract[character-to-r]` |
 | `character-refused` | Python → R | text with NUL; invalid UTF-8 bytes → — | automatic argument conversion | explicitly unsupported | refused instead of truncated/corrupted | — | — | — | `tests/test_conversion_contract.py::test_contract[character-refused]`<br>`tests/test_conversion_precision.py::test_strings_with_nul_are_refused_instead_of_truncated` |
+| `character-bytes-encoding` | R → Python | strings with Encoding "bytes" → — | automatic return value; to_python(); to_python(converter='numpy'); to_pandas() / to_python(converter='pandas') | explicitly unsupported | — | — | — | R cannot translate them to text: refused (automatic: RObject); convert in R with iconv() or Encoding<- first. Previously aborted the process (fixed in 5G.2) | `tests/test_conversion_contract.py::test_contract[character-bytes-encoding]` |
 | `character-round-trip` | R → Python → R | character → str → character | to_python() | lossless | — | — | identical() | — | `tests/test_conversion_contract.py::test_contract[character-round-trip]` |
 | `non-utf8-native-encoding` | R → Python | latin1 / native-encoded strings → str | to_python() | not yet validated | — | — | — | unvalidated: every tested R session runs in a UTF-8 locale, where R marks text UTF-8. Needs runs in a non-UTF-8 locale (e.g. LANG=en_US.ISO-8859-1, Windows code pages) with latin1-marked and unmarked strings, compared with native R's enc2utf8() | `tests/test_conversion_contract.py::test_contract[non-utf8-native-encoding]` |
 

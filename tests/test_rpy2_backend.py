@@ -131,3 +131,14 @@ def test_console_routing_and_restore(rt, be):
         assert any("to-out" in s for s in seen) and any("to-err" in s for s in seen)
     finally:
         rt.set_console(rt.console or "stream")
+
+
+def test_bulk_construction_with_na_mask_uses_r_typed_na(rt, be):
+    """vector_from_array(kind, array, na=mask) writes R's NA (never NaN for doubles)."""
+    import numpy as np
+    m = np.array([False, True, False])
+    with rt.session():
+        assert _identical(rt, be.vector_from_array("integer", np.array([1, 0, 3]), na=m), "c(1L, NA, 3L)")
+        assert _identical(rt, be.vector_from_array("logical", np.array([1, 0, 0]), na=m), "c(TRUE, NA, FALSE)")
+        d = be.vector_from_array("double", np.array([0.5, 0.0, np.nan]), na=m)
+        assert _identical(rt, d, "c(0.5, NA, NaN)")          # identical() distinguishes NA from NaN

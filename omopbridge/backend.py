@@ -135,9 +135,11 @@ class RBackend(Protocol):
         detection. The backend performs no other validation or rounding: the conversion
         policy has already decided every value."""
 
-    def vector_from_array(self, kind: str, array: Any) -> Handle:
-        """Bulk construction from a 1-D contiguous NumPy array (``double``: float64,
-        ``integer``: int32). One backend-side copy."""
+    def vector_from_array(self, kind: str, array: Any, na: Any = None) -> Handle:
+        """Bulk construction from a 1-D NumPy array (``logical``/``integer``: int32 data,
+        logical as 0/1; ``double``: float64). One backend-side copy. ``na`` (a bool array)
+        marks NA positions; the backend writes R's typed NA there (for doubles NA, never
+        NaN; NaN values in the data stay NaN)."""
 
     def double_from_bytes(self, buf: memoryview) -> Handle:
         """A double vector whose 8-byte elements are exactly the given bit patterns (used for

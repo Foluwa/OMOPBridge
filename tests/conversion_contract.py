@@ -351,6 +351,18 @@ def character_round_trip():
     assert in_r(R(TEXT_R).to_python(), f"identical(x, {TEXT_R})")
 
 
+def character_bytes_encoding_refused():
+    # Strings marked Encoding "bytes" cannot be translated to text by R. Before Phase 5G.2,
+    # reading them aborted the embedded R; now explicit conversion refuses and automatic
+    # return values stay RObject (the runtime survives).
+    code = 'local({x <- c("ok", "x"); x[2] <- rawToChar(as.raw(c(0x66, 0xff))); Encoding(x) <- "bytes"; x})'
+    obj = _om().r.eval(code)
+    assert isinstance(obj, _om().RObject)
+    for conv in (None, "numpy", "pandas"):
+        refuses(lambda: obj.to_python(converter=conv), match="bytes")
+    assert _base().identity(1) == 1
+
+
 # raw
 def raw_native():
     same(nat(None, "as.raw(c(0, 1, 255))"), b"\x00\x01\xff")
@@ -964,6 +976,10 @@ CASES: List[Case] = [
     Case("character-refused", "Character", _P, "text with NUL; invalid UTF-8 bytes", "—", ARG, UNSUPPORTED,
          character_refused, precision="refused instead of truncated/corrupted",
          also=("tests/test_conversion_precision.py::test_strings_with_nul_are_refused_instead_of_truncated",)),
+    Case("character-bytes-encoding", "Character", _R_, 'strings with Encoding "bytes"', "—", f"{AUTO}; {NAT}; {NP}; {PD}",
+         UNSUPPORTED, character_bytes_encoding_refused,
+         limitations="R cannot translate them to text: refused (automatic: RObject); convert in R "
+         "with iconv() or Encoding<- first. Previously aborted the process (fixed in 5G.2)"),
     Case("character-round-trip", "Character", _RPR, "character", "str → character", NAT, LOSSLESS,
          character_round_trip, roundtrip="identical()"),
     # raw

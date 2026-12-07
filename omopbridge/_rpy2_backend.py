@@ -12,6 +12,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from .backend import BackendRError, BackendUnavailableError
 
+# R's NA encodings (R semantics, not rpy2's): NA_integer_ and NA_logical_ are INT_MIN;
+# NA_real_ is a NaN with payload 1954.
+_NA_INTEGER = -2**31
+_NA_REAL_BITS = 0x7FF00000000007A2
+
 # Name of the no-op that replaces rpy2's release function in a forked child.
 FORK_NO_RELEASE = "_omopbridge_no_release_in_forked_child"
 
@@ -139,7 +144,24 @@ class Rpy2Backend:
             return ctor([na if v is None else v for v in values])
         return ctor([na if v is None else coerce(v) for v in values])
 
-    def vector_from_array(self, kind: str, array: Any) -> Any:
+    def vector_from_array(self, kind: str, array: Any, na: Any = None) -> Any:
+        """Bulk construction (one copy). logical/integer from int32 data, double from float64
+        data; ``na`` (bool array) marks NA positions, written with R's own NA encodings
+        (NA_integer_/NA_logical_ = INT_MIN; NA_real_ = the R NA bit pattern, not NaN)."""
+        import numpy as np
+        if kind in ("logical", "integer"):
+            a = np.ascontiguousarray(array, dtype=np.int32)
+            if na is not None and na.any():
+                a = a.copy()
+                a[na] = _NA_INTEGER
+            cls = self.ri.BoolSexpVector if kind == "logical" else self.ri.IntSexpVector
+            return cls.from_memoryview(memoryview(a))
+        if kind == "double":
+            a = np.ascontiguousarray(array, dtype=np.float64)
+            if na is not None and na.any():
+                a = a.copy()
+                a.view(np.int64)[na] = _NA_REAL_BITS
+            return self.ri.FloatSexpVector.from_memoryview(memoryview(a))
         return self._ctor[kind](array)
 
     def double_from_bytes(self, buf: memoryview) -> Any:

@@ -24,7 +24,8 @@ touched meant reading all of them.
   - the fork guard;
   - deferred release;
   - ownership checks;
-  - the 29 R helpers and their error and warning protocol;
+  - the R helpers (29 at 5G.1; 30 since 5G.2 added `utf8_pack`) and their error and
+    warning protocol;
   - the conversion policy.
 
   The backend contributes the lock object (rpy2's own re-entrant lock), the session
@@ -57,6 +58,21 @@ touched meant reading all of them.
   the rpy2 object, identical to `RObject.rpy2`, which stays for backwards compatibility.
   Both are escape hatches outside OMOPBridge's API stability guarantees and outside its
   locking.
+
+## Phase 5G.2 additions (bulk conversion)
+- `vector_from_array(kind, array, na=mask)`: NA-aware bulk construction for logical,
+  integer and double. The backend writes R's own NA encodings (`INT_MIN`; the
+  `NA_real_` bit pattern, never NaN), so the conversion policy never handles NA bits.
+- Bulk reads use the existing borrowed `buffer()`: one copy into NumPy for contiguous
+  vectors (`conversion._copy_array`); matrices and non-contiguous views keep the two-step
+  copy.
+- The NA mask from the `inspect` helper is read in bulk from R's logical buffer
+  (standard library only), instead of element by element.
+- Character vectors of at least `conversion._BULK_STRINGS_MIN` elements use the
+  OMOPBridge-owned R helper `utf8_pack`: one UTF-8 buffer packed into an integer vector,
+  plus byte lengths. It falls back exactly to the per-element path if R cannot build the
+  buffer or a string is not valid UTF-8. The contract is unchanged; no Arrow, no new
+  dependency.
 
 ## Enforcement
 - `tests/test_backend_isolation.py`:

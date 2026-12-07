@@ -189,6 +189,10 @@ Missing values and representation limits that remain by design:
 - pandas has no date dtype: a `Date` column returns from pandas to R as POSIXct at UTC
   midnight. Convert it explicitly with `series.dt.date` (Python `date` objects become
   `Date`). Midnight timestamps are never guessed to be dates.
+- Character vectors marked with R's `"bytes"` encoding cannot be translated to text.
+  Explicit conversion raises `ConversionError`, and automatic return values stay
+  `RObject` (until 5G.2 they aborted the process). Convert them in R first (`iconv()`,
+  `Encoding<-`).
 - difftime: explicit conversion raises `ConversionError` rather than returning numbers
   without their units. Keep the `RObject` (`obj.attr("units")`), or convert in R, for example
   `base.as_numeric(x, units="secs")`. A difftime nested in a list or data frame stays an

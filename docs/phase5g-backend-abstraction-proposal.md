@@ -3,7 +3,8 @@
 > **Phase 5G.1 implemented (2026-12-06, awaiting review):** `backend.py`,
 > `_rpy2_backend.py` and `RObject.native` exist; see ADR 0011 and
 > `docs/audits/phase5g1-implementation-report.md`. **Phase 5G.2** (the bulk-conversion
-> optimisation in section 2b) is **not started**.
+> optimisation in section 2b) is implemented and awaiting review; see
+> `docs/audits/phase5g2-implementation-report.md`.
 
 Status: **approved (2026-12-05); 5G.1 implemented, 5G.2 not started.** It sits after Phase 5F and before
 Phase 6. Audit date: 2026-12-05 (code at the Phase 5E state).
