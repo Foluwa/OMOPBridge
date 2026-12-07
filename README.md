@@ -226,6 +226,30 @@ covered by OMOPBridge's locking.
 policy, the R helpers, the runtime lock and ownership rules are OMOPBridge's own. rpy2 is
 the only production backend.
 
+### Database-native analytics from Python
+
+Build queries with the original R packages, chain them, bind Python values safely, persist
+results in the database, and retrieve explicitly ([ADR 0012](docs/decisions/0012-pythonic-analytics.md);
+notebook `examples/09_database_native_analytics.ipynb`):
+
+```python
+q = (cdm["person"]
+       .pipe(dplyr.filter, r.expr("year_of_birth > !!y", y=1950))      # value bound safely, not formatted
+       .pipe(dplyr.count, r.expr("gender_concept_id")))                  # still lazy: SQL, not rows
+print(base.as_character(dbplyr.sql_render(q)))                          # inspect the SQL
+dplyr.compute(q, name=dbplyr.in_schema("analysis", "counts"), temporary=False)   # persist (no overwrite)
+dplyr.collect(q).to_pandas()                                             # explicit retrieval
+```
+
+- `RObject.pipe(fn, ...)` chains any function.
+- `r.expr(code, **values)` injects converted values at `!!name` (rlang), composes
+  expressions, and reuses R language objects.
+- **Batches:** `DBI.dbSendQuery`, a `DBI.dbFetch(res, n=...)` loop, then `DBI.dbClearResult`
+  in `finally`. On in-process DuckDB this bounds the Python-side copies, not the whole
+  process's memory.
+- **Exact 64-bit IDs:** connect DuckDB with `bigint = "integer64"`.
+- **Validated on DuckDB only.**
+
 ### Data frames, tibbles and lazy tables
 
 `obj.to_python()` converts a data frame to `{column: list}`, which is the default

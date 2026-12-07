@@ -283,6 +283,20 @@ local({
   h$slot <- function(x, name) methods::slot(x, name)
   h$slot_names <- function(x) methods::slotNames(x)
   h$set_attr <- function(x, name, value) { attr(x, name) <- value; x }
+  # Safe value binding for r.expr() (Pythonic analytics extension): values (converted by
+  # OMOPBridge's conversion policy) are injected where the expression says !!name, using
+  # rlang's quasiquotation, never string interpolation. Every bound value must be used.
+  h$bind_expr <- function(e, vals) {
+    if (!requireNamespace("rlang", quietly = TRUE))
+      stop("binding values into r.expr() needs the R package 'rlang'")
+    used <- all.names(e)
+    unused <- setdiff(names(vals), used)
+    if (length(unused)) stop("bound value(s) not used in the expression (reference them as !!name): ",
+                             paste(unused, collapse = ", "))
+    env <- list2env(vals, parent = baseenv())
+    eval(call("expr", e), envir = list2env(list(expr = rlang::expr), parent = env))
+  }
+
   h$parse1 <- function(text) {
     e <- parse(text = text, keep.source = FALSE)
     if (length(e) != 1L) stop("r.expr() expects exactly one R expression")
@@ -843,12 +857,33 @@ class R:
         rt = configure()
         return RObject(rt.run("formula", rt.strs([text])), rt)
 
-    def expr(self, text: str):
-        """An unevaluated R expression spliced into a call (for non-standard/tidy
-        evaluation), e.g. ``dplyr.filter(df, r.expr('x > 1'))``."""
+    def expr(self, code: Any, **values: Any):
+        """An unevaluated R expression spliced into a call (non-standard/tidy evaluation),
+        e.g. ``dplyr.filter(df, r.expr("x > 1"))``.
+
+        ``code`` is R source text, or an existing R language object (an ``RObject`` such as
+        a previous ``r.expr`` or ``r.eval("quote(...)", convert="preserve")``), so
+        expressions can be built once and reused.
+
+        ``**values`` binds Python values safely: each is converted by OMOPBridge's
+        conversion policy and injected where the expression references it as ``!!name``
+        (rlang quasiquotation), never by string formatting. A bound value never shadows a
+        column of the same name: ``r.expr("cutoff == !!cutoff", cutoff=3)``. Bound
+        expressions compose: ``r.expr("!!a & !!b", a=expr1, b=expr2)``. Every bound value
+        must be referenced. Inspect an expression with ``str(expr)``."""
+        from .conversion import to_r
         from .objects import RObject
         rt = configure()
-        return RObject(rt.run("parse1", rt.strs([text])), rt, expression=True)
+        with rt.session():
+            if isinstance(code, RObject):
+                lang = rt.check_owned(code)
+            elif isinstance(code, str):
+                lang = rt.run("parse1", rt.strs([code]))
+            else:
+                raise TypeError("r.expr() expects R source text or an R language object (RObject)")
+            if values or (isinstance(code, str) and "!!" in code):   # unresolved !! fails here, not in the database
+                lang = rt.run("bind_expr", lang, to_r(dict(values), rt))
+            return RObject(lang, rt, expression=True)
 
     def eval(self, text: str, *, convert: str = "auto"):
         """Evaluate trusted R code in the global environment."""

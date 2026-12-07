@@ -1,6 +1,10 @@
 # Proposal: minimal Pythonic analytics extension
 
-Status: **proposed (2026-12-07), agreed in principle, not implemented.** Follows master
+Status: **implemented for review (2026-12-07)**; decisions and measured evidence in
+[ADR 0012](../decisions/0012-pythonic-analytics.md), demonstration in
+`examples/09_database_native_analytics.ipynb`. Items 1–3 are implemented; items 4–5 are
+documented patterns with measured limits (batched retrieval is **not** bounded-memory on
+in-process DuckDB). Follows master
 plan §8a. Focused feasibility experiments start after Phase 5G.1 is accepted, and
 implementation follows only if they succeed. No Ibis, no new dependencies, no
 package-specific wrappers, no new architectural layer.

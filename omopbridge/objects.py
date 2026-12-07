@@ -161,6 +161,19 @@ class RObject:
     def __contains__(self, name: object) -> bool:
         return name in (self.names or [])
 
+    # -- chaining ---------------------------------------------------------------------
+    def pipe(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """``x.pipe(f, a, k=v)`` is ``f(x, a, k=v)``: method chaining with any function,
+        typically an R function from a package proxy, e.g.
+
+            tbl.pipe(dplyr.filter, r.expr("year_of_birth >= !!y", y=1950))
+               .pipe(dplyr.count, r.expr("gender_concept_id"))
+
+        Nothing is evaluated or collected beyond what ``f`` itself does: lazy database
+        tables stay lazy. To chain past a function that returns plain Python values, use
+        ``f.invoke([...], {...}, convert="preserve")`` in a lambda."""
+        return fn(self, *args, **kwargs)
+
     # -- conversion ------------------------------------------------------------------
     def to_python(self, *, converter: Optional[str] = None) -> Any:
         """Convert explicitly: converter=None/'native', 'numpy' or 'pandas'."""
