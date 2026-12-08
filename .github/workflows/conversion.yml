@@ -7,7 +7,8 @@
 #     branches: [main]
 #
 # Runs OMOPBridge's public conversion contract plus the core conversion, precision and
-# runtime-safety suites. No OMOP packages, databases servers or network access are used
+# runtime-safety suites, and the package-reliability, non-interactive, artifact and
+# interop-correction suites (so they also run on macOS). No OMOP packages, databases servers or network access are used
 # while the tests run: R packages are installed beforehand, in their own step.
 # Scalability and performance benchmarks are NOT run here (see extended.yml).
 name: conversion
@@ -45,8 +46,8 @@ jobs:
 
       - name: Install R packages used by optional contract cases
         run: |
-          Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics"))'
-          Rscript -e 'for (p in c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics")) stopifnot(requireNamespace(p, quietly = TRUE))'
+          Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly"))'
+          Rscript -e 'for (p in c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly")) stopifnot(requireNamespace(p, quietly = TRUE))'
 
       - uses: actions/setup-python@v5
         with:
@@ -79,6 +80,10 @@ jobs:
       - name: Backend-specific runtime safety (rpy2)
         if: always()
         run: python -m pytest tests/test_runtime_safety.py -rs --junitxml=junit-runtime.xml
+
+      - name: Package reliability, non-interactive R, artifacts, interop corrections
+        if: always()
+        run: python -m pytest tests/test_dependencies.py tests/test_verified_imports.py tests/test_noninteractive.py tests/test_artifacts.py tests/test_interop_corrections.py -rs --junitxml=junit-reliability.xml
 
       - name: Compatibility report
         if: always()
