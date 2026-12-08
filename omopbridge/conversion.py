@@ -876,8 +876,12 @@ def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any, nullable: bool = Fa
     if info["data_frame"] or info["s4"] or t not in _ATOMIC + ("list",) or info["dim"]:
         raise ConversionError(f"cannot convert R {t} (class {classes}) column to pandas")
     if t == "list":
-        return pd.array([_native(rt.backend.item(sexp, i), rt, scalar=True, top=False) for i in range(info["length"])],
-                        dtype=object)
+        # Built element by element: elements may stay preserved RObjects (e.g. S3 objects such
+        # as fable's distributions), which pandas must never try to turn into arrays.
+        out = np.empty(info["length"], dtype=object)
+        for i in range(info["length"]):
+            out[i] = _native(rt.backend.item(sexp, i), rt, scalar=True, top=False)
+        return pd.array(out, dtype=object)
     if t in ("logical", "integer", "double"):       # bulk: one copy out of R memory
         mask = np.asarray(na, dtype=bool)
         dtype = np.float64 if t == "double" else np.int32

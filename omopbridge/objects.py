@@ -161,6 +161,27 @@ class RObject:
     def __contains__(self, name: object) -> bool:
         return name in (self.names or [])
 
+    # -- calling R function values -------------------------------------------------------
+    _FUNCTION_TYPES = ("closure", "builtin", "special")
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        """Call an R function value (a closure, builtin or special), e.g. an R6 method
+        ``learner["train"](task)`` or constructor ``generator["new"](...)``, through the same
+        path as package functions: arguments converted centrally (``r.missing``, ``r.expr``),
+        R errors raised as RExecutionError, warnings as RWarning, results converted as
+        ``convert="auto"``. Keyword names are passed to R exactly as given."""
+        return self.invoke(args, kwargs)
+
+    def invoke(self, args: Any = (), kwargs: Optional[dict] = None, *, convert: str = "auto") -> Any:
+        """Like ``__call__``, with an explicit result conversion
+        (``"auto"``, ``"preserve"``, ``"native"``, ``"numpy"``, ``"pandas"``)."""
+        from .package import invoke_r
+        if self.typeof not in self._FUNCTION_TYPES:
+            raise TypeError(f"R object of type {self.typeof!r} (classes {self.classes}) is not a function")
+        rt = self._runtime
+        pairs = [("", a) for a in args] + list((kwargs or {}).items())
+        return invoke_r(rt, None, "<R function>", rt.check_owned(self), pairs, convert)
+
     # -- chaining ---------------------------------------------------------------------
     def pipe(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """``x.pipe(f, a, k=v)`` is ``f(x, a, k=v)``: method chaining with any function,

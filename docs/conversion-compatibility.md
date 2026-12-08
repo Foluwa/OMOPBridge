@@ -16,7 +16,7 @@ conversion); **not yet validated**.
 |---|---|
 | lossless | 36 |
 | supported with documented representation limitations | 25 |
-| preserved as a native R object | 9 |
+| preserved as a native R object | 10 |
 | explicitly unsupported | 8 |
 | not yet validated | 2 |
 
@@ -151,6 +151,7 @@ use Series.dt.date (no midnight inference).
 | `list-from-r` | R → Python | unnamed, named, nested list → list / dict | to_python(); to_pandas() / to_python(converter='pandas') | supported with documented representation limitations | — | — | — | duplicate or partial names refused (index the RObject instead) | `tests/test_conversion_contract.py::test_contract[list-from-r]` |
 | `list-to-r` | Python → R | dict, list, tuple, range (nested, heterogeneous) → list / vector | automatic argument conversion | lossless | — | — | — | dict keys must be str | `tests/test_conversion_contract.py::test_contract[list-to-r]` |
 | `list-round-trip` | Python → R → Python | nested dict/list → list → dict/list | automatic argument conversion; native | lossless | — | — | — | — | `tests/test_conversion_contract.py::test_contract[list-round-trip]` |
+| `list-of-preserved-objects` | R → Python | list / list-column of classed R objects → pandas object column of RObject | to_pandas() / to_python(converter='pandas') | preserved as a native R object | — | — | — | elements without a Python equivalent stay RObject (previously the conversion failed) | `tests/test_conversion_contract.py::test_contract[list-of-preserved-objects]` |
 
 ## Matrices
 
@@ -199,7 +200,7 @@ use Series.dt.date (no midnight inference).
 
 | Case | Direction | Source → destination | Interface | Status | Precision | Missing values | Round trip | Limitations | Test |
 |---|---|---|---|---|---|---|---|---|---|
-| `functions` | R → Python | closure, builtin, special → RObject (usable as argument) | automatic return value | preserved as a native R object | — | — | — | returned R functions are handles, not Python callables; package functions are callable proxies (import_package) | `tests/test_conversion_contract.py::test_contract[functions]` |
+| `functions` | R → Python | closure, builtin, special → callable RObject (usable as argument) | automatic return value; RObject.__call__ / invoke | preserved as a native R object | — | — | — | R function values (incl. R6 methods and $new) are callable like package functions (same argument conversion, errors and warnings); explicit to_python() refuses; Python functions cannot be passed to R as callbacks (deferred) | `tests/test_conversion_contract.py::test_contract[functions]` |
 
 ## Language objects
 

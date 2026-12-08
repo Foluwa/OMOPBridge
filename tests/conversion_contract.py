@@ -802,6 +802,23 @@ def functions_preserved():
     assert om.r.eval("sum").typeof == "builtin" and om.r.eval("`if`").typeof == "special"
     refuses(lambda: f.to_python())
     assert callable(om.import_package("base").sum)                      # package functions: proxies
+    assert f(1) == 2.0 and f.invoke([1], {}, convert="preserve").typeof == "double"   # R function values: callable
+    assert om.r.eval("sum")(1, 2) == 3
+    try:
+        om.r.eval("1:3", convert="preserve")()
+        raise AssertionError("a non-function RObject was called")
+    except TypeError:
+        pass
+
+
+def list_of_preserved_objects_to_pandas():
+    # Elements that stay RObject (classed objects) inside a list or list-column convert to an
+    # object column of RObjects (fixed after the stage-1 feasibility study: fable distributions).
+    om = _om()
+    s = R("list(structure(list(a = 1), class = 'foo'), 2)").to_python(converter="pandas")
+    assert s.dtype == object and isinstance(s[0], om.RObject) and s[0].classes == ("foo",) and s[1] == 2.0
+    df = R("local({d <- data.frame(id = 1:2); d$o <- list(structure(1, class = 'foo'), structure(2, class = 'foo')); d})").to_pandas()
+    assert all(isinstance(v, om.RObject) for v in df["o"]) and in_r(df["o"][1], "identical(x, structure(2, class = 'foo'))")
 
 
 def language_preserved():
@@ -1123,9 +1140,14 @@ CASES: List[Case] = [
     # preserved objects
     Case("sparse-matrix", "Sparse matrices", _R_, "Matrix sparse (S4)", "RObject", AUTO, PRESERVED, sparse_matrix,
          limitations="no sparse Python representation; native/NumPy refuse", requires=("Matrix",)),
-    Case("functions", "Functions", _R_, "closure, builtin, special", "RObject (usable as argument)", AUTO, PRESERVED,
-         functions_preserved, limitations="returned R functions are handles, not Python callables; "
-         "package functions are callable proxies (import_package)"),
+    Case("functions", "Functions", _R_, "closure, builtin, special", "callable RObject (usable as argument)",
+         f"{AUTO}; RObject.__call__ / invoke", PRESERVED, functions_preserved,
+         limitations="R function values (incl. R6 methods and $new) are callable like package functions "
+         "(same argument conversion, errors and warnings); explicit to_python() refuses; Python functions "
+         "cannot be passed to R as callbacks (deferred)"),
+    Case("list-of-preserved-objects", "Lists", _R_, "list / list-column of classed R objects", "pandas object column of RObject",
+         PD, PRESERVED, list_of_preserved_objects_to_pandas,
+         limitations="elements without a Python equivalent stay RObject (previously the conversion failed)"),
     Case("language", "Language objects", _R_, "formula, symbol, expression", "RObject", f"{AUTO}; r.formula", PRESERVED,
          language_preserved),
     Case("environments", "Environments", _R_, "environment", "RObject (same environment)", AUTO, PRESERVED,

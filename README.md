@@ -217,7 +217,11 @@ rules can be added with `register_converter`. The full policy is in
 
 `RObject` exposes `classes`, `r_class`, `typeof`, `names`, `dim`, `attr()`, `slot()`,
 `obj["name"]` / `obj[i]` (0-based) element access, `len()`, `str()` (R's printed form),
-`np.asarray(obj)`, and `native` (the backend's own object; under rpy2, the rpy2 object). The
+`np.asarray(obj)`, and `native` (the backend's own object; under rpy2, the rpy2 object).
+An `RObject` holding an R function (a closure, builtin or special, including R6 methods and
+constructors) is callable like a package function: `learner["train"](task)`,
+`generator["new"](...)`, or `obj.invoke(args, kwargs, convert="preserve")`. It uses the same
+argument conversion, error and warning handling, and result conversion. The
 older `rpy2` property is kept as an alias. Both are escape hatches: their type is
 backend-specific and outside OMOPBridge's API stability guarantees, and they are not
 covered by OMOPBridge's locking.

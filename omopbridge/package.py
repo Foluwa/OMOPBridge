@@ -324,25 +324,33 @@ class RFunction:
         ``convert``: 'auto' (lossless plain values become Python, others RObject),
         'preserve' (always RObject; NULL -> None), or 'native'/'numpy'/'pandas'.
         """
-        if convert not in _CONVERT_MODES:
-            raise ValueError(f"convert must be one of {_CONVERT_MODES}")
-        rt = self._package._runtime
         pairs = [("", a) for a in args] + self._match(kwargs or {})
-        names, values, kinds = [], [], []
-        with rt.session():
-            for key, value in pairs:
-                names.append(key)
-                if value is conversion.missing:
-                    kinds.append("missing")
-                    values.append(rt.backend.null())
-                elif isinstance(value, RObject) and value._expression:
-                    kinds.append("code")
-                    values.append(rt.check_owned(value))
-                else:
-                    kinds.append("value")
-                    values.append(conversion.to_r(value, rt))
-            result = rt.call(self._package.name, self._name, None, names, values, kinds)
-            return _convert_result(result, rt, convert)   # conversion reads R memory: under the lock
+        return invoke_r(self._package._runtime, self._package.name, self._name, None, pairs, convert)
+
+
+def invoke_r(rt: Any, package: Optional[str], name: str, fun: Any, pairs: Sequence[Tuple[str, Any]],
+             convert: str) -> Any:
+    """The one invocation path for R functions: package exports (``package``/``name``) and
+    R function values (``fun``, a backend handle, e.g. an R6 method). Converts arguments
+    centrally (``r.missing`` omitted, ``r.expr`` spliced), captures R errors and warnings,
+    and converts the result per ``convert``."""
+    if convert not in _CONVERT_MODES:
+        raise ValueError(f"convert must be one of {_CONVERT_MODES}")
+    names, values, kinds = [], [], []
+    with rt.session():
+        for key, value in pairs:
+            names.append(key)
+            if value is conversion.missing:
+                kinds.append("missing")
+                values.append(rt.backend.null())
+            elif isinstance(value, RObject) and value._expression:
+                kinds.append("code")
+                values.append(rt.check_owned(value))
+            else:
+                kinds.append("value")
+                values.append(conversion.to_r(value, rt))
+        result = rt.call(package, name, fun, names, values, kinds)
+        return _convert_result(result, rt, convert)   # conversion reads R memory: under the lock
 
 
 def _is_function(value: Any, rt: Any) -> bool:

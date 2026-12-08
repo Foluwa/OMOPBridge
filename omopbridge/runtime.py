@@ -562,8 +562,9 @@ class Runtime:
                 be.vector("character", list(arg_kinds), has_na=False)), quote=False)
             fields = record(be, res)
             if "warnings" in fields:
+                level = _caller_stacklevel()
                 for message in be.values(fields["warnings"]):
-                    warnings.warn(f"{label}: {message}", RWarning, stacklevel=4)
+                    warnings.warn(f"{label}: {message}", RWarning, stacklevel=level)
             if not bool(be.values(fields["ok"])[0]):
                 message = str(be.values(fields["message"])[0])
                 r_call = str(be.values(fields["call"])[0])
@@ -713,6 +714,20 @@ class Runtime:
             **optional,
             "backend": backend_info.get("backend"),
         }
+
+
+_PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _caller_stacklevel() -> int:
+    """warnings.warn stacklevel that attributes an R warning to the first frame outside
+    OMOPBridge (the user's call), however many OMOPBridge frames lie in between
+    (package function proxies, RObject function calls, .invoke)."""
+    import sys
+    frame, level = sys._getframe(1), 1          # level 1 = the function calling warnings.warn
+    while frame is not None and os.path.dirname(os.path.abspath(frame.f_code.co_filename)) == _PACKAGE_DIR:
+        frame, level = frame.f_back, level + 1
+    return level
 
 
 def _distribution_version(name: str) -> Optional[str]:
