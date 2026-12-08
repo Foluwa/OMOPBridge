@@ -41,9 +41,15 @@ class Rpy2Backend:
         except Exception:
             return False
 
-    def start(self) -> None:
+    def start(self, interactive: bool = False) -> None:
         try:
             import rpy2.rinterface as ri
+            from rpy2.rinterface_lib import embedded
+            if not embedded.isinitialized():
+                # rpy2's documented start-up option; importing rpy2.robjects would otherwise
+                # start R as interactive (rpy2's default). An R started earlier by someone else
+                # keeps its own mode: R cannot switch it while running.
+                ri.initr(interactive=bool(interactive))
             import rpy2.robjects as ro
             from rpy2.robjects import conversion, default_converter
             import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)

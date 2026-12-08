@@ -42,6 +42,11 @@ def _after_fork_in_child() -> None:
         except Exception:   # nothing safer is possible in a child
             pass
 
+# R's own wording when input is needed in a non-interactive session (menu(), select.list(),
+# askYesNo-based helpers and rlang/cli prompts all report it this way).
+_NEEDS_INPUT = re.compile(r"non-?interactive|interactively|interactive session|without setting a mirror",
+                          re.IGNORECASE)
+
 _PACKAGE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$")
 
 # R-side helpers. They live in a private environment and are never attached.
@@ -441,7 +446,8 @@ local({
 
   h$session <- function() list(
     version = R.version.string, home = R.home(), lib_paths = .libPaths(),
-    platform = R.version$platform, bit64 = requireNamespace("bit64", quietly = TRUE))
+    platform = R.version$platform, bit64 = requireNamespace("bit64", quietly = TRUE),
+    interactive = interactive())
   h
 })
 """
@@ -471,9 +477,10 @@ class Runtime:
     handles are never released from the child.
     """
 
-    def __init__(self, r_home: Optional[str] = None) -> None:
+    def __init__(self, r_home: Optional[str] = None, interactive: Optional[bool] = None) -> None:
         from ._rpy2_backend import Rpy2Backend
         self.backend: RBackend = Rpy2Backend()   # the one production backend (ADR 0011)
+        external = self.backend.already_started()
         if r_home:
             # the backend locates R through R_HOME when it starts; must precede the start.
             if self.backend.already_started():
@@ -481,7 +488,7 @@ class Runtime:
                                         "this process; R cannot be selected any more. Use a new process.")
             os.environ["R_HOME"] = r_home
         try:
-            self.backend.start()
+            self.backend.start(interactive=bool(interactive))
         except BackendUnavailableError as exc:
             raise RuntimeUnavailableError(str(exc)) from exc.__cause__
         self.lock = self.backend.lock         # the backend's process-wide re-entrant R lock (see _LOCK)
@@ -495,6 +502,8 @@ class Runtime:
                           "release inherited R objects with this backend version; do not fork "
                           "after R has started", RuntimeWarning, stacklevel=2)
         self.pid = os.getpid()
+        self._started_externally = external
+        self._interactive_requested = interactive
         self.console = None
         self.set_console(os.environ.get("OMOPBRIDGE_R_CONSOLE", "stream"))
         with self.session():
@@ -506,6 +515,15 @@ class Runtime:
         session = plain(self.run("session"), self)
         self.r_home: str = os.path.realpath(session["home"])
         self.r_version: str = session["version"].split()[2]
+        #: R's actual interactive mode (interactive()). OMOPBridge starts R non-interactive
+        #: unless configure(interactive=True) was given before R started; an R started earlier
+        #: outside OMOPBridge keeps its own mode, which is reported here, not changed.
+        self.interactive: bool = bool(session.get("interactive"))
+        if external and interactive is not None and bool(interactive) != self.interactive:
+            warnings.warn(f"R was already started outside OMOPBridge in "
+                          f"{'interactive' if self.interactive else 'non-interactive'} mode; "
+                          f"interactive={bool(interactive)} cannot be applied to a running R. "
+                          "Use a fresh Python process to choose the mode.", RuntimeWarning, stacklevel=3)
         self.environment: Any = None
         if r_home and self.r_home != os.path.realpath(r_home):
             raise RuntimeStateError(f"requested R at {r_home} but {self.backend.name} loaded R at "
@@ -657,7 +675,17 @@ class Runtime:
             try:
                 return self.backend.call(self.helper(name), args)   # language args quoted
             except BackendRError as exc:
-                raise RExecutionError(str(exc).strip(), r_message=str(exc).strip()) from None
+                message = str(exc).strip()
+                raise RExecutionError(message + self._input_hint(message), r_message=message) from None
+
+    def _input_hint(self, message: str) -> str:
+        """Explain an R error that means "a person's answer was needed" (non-interactive R)."""
+        if getattr(self, "interactive", True) or not _NEEDS_INPUT.search(message):
+            return ""
+        return ("\nR needed an answer from a person, but OMOPBridge runs R non-interactively so "
+                "unattended work never waits for input. Pass the choice as an argument (e.g. "
+                "create the output directory, set repos=, install the package explicitly), or "
+                "start a new Python process with omopbridge.configure(interactive=True).")
 
     def call(self, package: Optional[str], name: str, fun: Any,
              arg_names: Sequence[str], arg_values: Sequence[Any], arg_kinds: Sequence[str]):
@@ -688,7 +716,7 @@ class Runtime:
                 if "parent_message" in fields:
                     cause = {"message": str(be.values(fields["parent_message"])[0]),
                              "classes": [str(c) for c in be.values(fields["parent_classes"])]}
-                raise RExecutionError(f"R error{where}: {message}", r_message=message, r_call=r_call,
+                raise RExecutionError(f"R error{where}: {message}{self._input_hint(message)}", r_message=message, r_call=r_call,
                                       r_classes=[str(c) for c in be.values(fields["classes"])],
                                       function=label, r_cause=cause)
             return fields.get("value", be.null())
@@ -1166,13 +1194,18 @@ def record(be: "RBackend", sexp: Any) -> Dict[str, Any]:
 
 
 def configure(*, r_home: Optional[str] = None, r_version: Any = None,
-              environment: Any = None) -> Runtime:
+              environment: Any = None, interactive: Optional[bool] = None) -> Runtime:
     """Initialise (once) and return the process-wide embedded R runtime.
 
     ``r_home`` / ``r_version`` (or an ``environment``'s) select an existing R
     installation; they are validated in a subprocess *before* rpy2 starts R.
     Once R runs, a different selection raises RuntimeStateError: embedded R
     cannot be switched, so use a separate Python process.
+
+    ``interactive``: R starts **non-interactive** by default, so R code that would wait for
+    a person's answer (``menu()``, install or directory-creation prompts) returns or fails
+    instead of blocking unattended work. ``interactive=True`` restores R's interactive mode;
+    like the R selection, it must be given before R starts.
     """
     global _RUNTIME
     from .environment import VersionSpec, r_installation, select_r
@@ -1183,12 +1216,17 @@ def configure(*, r_home: Optional[str] = None, r_version: Any = None,
     with _LOCK:
         if _RUNTIME is None:
             selected = select_r(r_home, spec)
-            _RUNTIME = Runtime(r_home=selected.home if selected else None)
+            _RUNTIME = Runtime(r_home=selected.home if selected else None, interactive=interactive)
         else:
             if r_home and os.path.realpath(r_installation(r_home).home) != _RUNTIME.r_home:
                 raise RuntimeStateError(
                     f"R is already running from {_RUNTIME.r_home}; it cannot be switched to "
                     f"{r_home} inside this process. Start a new Python process.")
+            if interactive is not None and bool(interactive) != _RUNTIME.interactive:
+                raise RuntimeStateError(
+                    f"R is already running {'interactively' if _RUNTIME.interactive else 'non-interactively'}; "
+                    f"interactive={bool(interactive)} can only be chosen before R starts. "
+                    "Start a new Python process.")
             if spec and not spec.satisfied_by(_RUNTIME.r_version):
                 raise RuntimeStateError(
                     f"R {_RUNTIME.r_version} is already running; r_version {spec} needs a new "

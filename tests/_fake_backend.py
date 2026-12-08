@@ -30,7 +30,7 @@ class FakeBackend:
     def already_started(self):
         return False
 
-    def start(self):
+    def start(self, interactive=False):
         pass
 
     def info(self):

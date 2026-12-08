@@ -174,6 +174,152 @@ mean every function is safe or scientifically validated. On macOS arm64, for exa
 *loads* in embedded R but `.jinit()` crashes the JVM, and reticulate works but hangs at
 shutdown (`docs/feasibility/analytical-feasibility-stage2.md`).
 
+**Package reliability: what is and is not covered.**
+- External system requirements (Java, shared libraries, compilers, Python) cannot generally be
+  checked; they are reported as declared, with status `"unknown"`.
+- A package that loads (verified or not) may still fail, crash or hang in a particular
+  function; loading is not functional or scientific validation.
+- `verify=` protects this process only during the probe. Later R calls run in this process as
+  usual; put risky work in a separate process.
+- Non-interactive execution stops prompts from blocking, but it cannot make every R function
+  safe to run unattended (see [Interactive and non-interactive execution](#interactive-and-non-interactive-execution)).
+
+### Interactive and non-interactive execution
+
+OMOPBridge initialises R in **non-interactive mode by default**, consistent with the behaviour
+of `Rscript`. This makes it suitable for automated analytical workflows, Jupyter notebooks,
+scheduled jobs and backend applications where no user may be available to respond to R
+prompts: an unattended study must never stop and wait, silently, for an answer nobody will
+give. Some packages also print differently without a console (for example, cli progress
+messages go to stderr), which is R's own behaviour. A real example: in an interactive
+session, recent duckdb versions **ask for consent** before creating `~/.duckdb`, but
+non-interactively they choose a location and print a one-time notice instead. Configure it
+with duckdb's own `DUCKDB_R_HOME` environment variable or `duckdb.home` option.
+
+#### Default behaviour
+
+No additional configuration is required:
+
+```python
+from omopbridge import import_package
+
+dplyr = import_package("dplyr")
+```
+
+When an R operation requires interactive input, its original non-interactive behaviour is
+preserved. OMOPBridge adds guidance to the error where possible (when R's message means
+"input was needed") without replacing the original R message (`r_message`) or condition
+classes (`r_classes`).
+
+#### Handling interactive operations
+
+| R operation | Non-interactive behaviour |
+|---|---|
+| `menu()` | Raises an error |
+| `readline()` | Returns an empty string |
+| `askYesNo()` | Returns its specified or effective `default` |
+| `rlang::check_installed()` | Raises an error reporting the missing required packages |
+| `install.packages()` without a configured repository | Raises a configuration error |
+| `ggsave()` with a missing output directory | Raises an error unless directory creation is enabled (`create.dir`) |
+
+OMOPBridge does not automatically accept arbitrary confirmation prompts or override native R
+behaviour.
+
+#### Preparing unattended workflows
+
+Explicitly configure operations that might otherwise require interactive confirmation.
+
+For example, allow ggplot2 to create a missing output directory. OMOPBridge maps the Python
+keyword `create_dir` to R's `create.dir`:
+
+```python
+ggplot2.ggsave(
+    filename="results/plots/survival.png",
+    plot=plot,
+    create_dir=True
+)
+```
+
+Alternatively, prepare the required directory before execution:
+
+```python
+from pathlib import Path
+
+Path("results/plots").mkdir(parents=True, exist_ok=True)
+```
+
+Missing required R dependencies can be installed through OMOPBridge's existing installation
+policies. Installation needs a target library, such as an active Environment or `lib=`;
+OMOPBridge never installs into R's default libraries implicitly:
+
+```python
+from omopbridge import Environment, import_package
+
+pkg = import_package("CohortConstructor", install="if_missing",
+                     environment=Environment("study"))
+```
+
+For R functions that expose confirmation, overwrite or directory-creation arguments, specify
+the intended behaviour explicitly. For example, R's `file.copy` keeps an existing target only
+when told to (`from` is a Python keyword, so it is written `from_`):
+
+```python
+base = import_package("base")
+base.file_copy(from_="draft.csv", to="results/final.csv", overwrite=False)   # False if it exists
+```
+
+#### Native R confirmation defaults
+
+Non-interactive execution does not necessarily mean that every confirmation is rejected. For
+example, R's `askYesNo()` returns its specified or effective default in a non-interactive
+session:
+
+```r
+askYesNo("Continue?", default = TRUE)
+# TRUE
+
+askYesNo("Continue?", default = FALSE)
+# FALSE
+```
+
+This is native R behaviour, not an automatic response supplied by OMOPBridge. Configure
+confirmation defaults explicitly when they affect important operations, such as overwriting
+files or modifying analytical environments.
+
+#### Enabling interactive execution
+
+Interactive R execution can be explicitly enabled when required:
+
+```python
+from omopbridge import configure, import_package
+
+configure(interactive=True)
+
+utils = import_package("utils")
+```
+
+This configuration must be applied before OMOPBridge initialises the R runtime, that is,
+before the first OMOPBridge call that starts R. Once R has started, its interactive mode
+cannot be switched through OMOPBridge, and attempting to change it raises
+`RuntimeStateError`.
+
+If R was initialised externally (for example by plain rpy2), OMOPBridge preserves and reports
+the existing mode (`configure().interactive`) rather than attempting to override it. A
+conflicting request produces a warning.
+
+#### Limitations
+
+Non-interactive execution prevents common R prompts from blocking unattended workflows, but it
+does not guarantee that arbitrary R code cannot hang, crash, or go ahead using a potentially
+destructive native default (such as an overwrite or a confirmation that defaults to TRUE).
+Package-specific behaviour, native runtime crashes, external processes and long-running
+operations may still require additional safeguards; `import_package(..., verify=True)` can
+detect crashes, timeouts and shutdown hangs while *loading* a package.
+
+OMOPBridge preserves original R semantics and provides actionable diagnostics where possible.
+Study-level checkpointing, retries, notifications, execution timeouts and recovery belong to
+the calling application (for OMOPBridge's own roadmap, OMOPComposer).
+
 ### Selecting R and handling version conflicts
 
 ```python

@@ -87,9 +87,10 @@ class RBackend(Protocol):
         """True if an embedded R was already started in this process by this backend's
         library (before OMOPBridge). Callable before :meth:`start`."""
 
-    def start(self) -> None:
+    def start(self, interactive: bool = False) -> None:
         """Load the backend and start (or attach to) the embedded R. ``R_HOME`` is read from
-        the environment. Raises :class:`BackendUnavailableError`."""
+        the environment. ``interactive`` sets R's interactive mode when this call starts R;
+        an R that was already running keeps its mode. Raises :class:`BackendUnavailableError`."""
 
     def info(self) -> Dict[str, Any]:
         """Diagnostics: at least ``{"backend": name}``, plus backend-specific version and

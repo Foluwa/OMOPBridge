@@ -44,6 +44,11 @@ R packages used across the notebooks:
 
 ## Running the notebooks
 
+The committed outputs were produced in R's default **non-interactive** mode (see the main
+README), with `DUCKDB_R_HOME` set to the usual `~/.duckdb`. Without it, duckdb prints a
+one-time notice with your home folder's path when it stores extensions. Progress messages
+from the cli package appear as stderr output; that is R's behaviour without a console.
+
 Open a notebook with the `.venv` kernel, then **Restart kernel and run all**. Each
 notebook is self-contained: it creates its own data or database connection and cleans
 it up at the end. No notebook depends on another notebook.
