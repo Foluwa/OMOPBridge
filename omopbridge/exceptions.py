@@ -30,7 +30,36 @@ class PackageNotFoundError(OMOPBridgeError, ImportError):
 
 
 class PackageLoadError(OMOPBridgeError, ImportError):
-    """The R package is installed but its namespace failed to load."""
+    """The R package is installed but its namespace failed to load.
+
+    Attributes, where known: ``r_message``, ``r_classes`` (the R condition classes) and
+    ``r_call``; ``dependency`` and ``dependency_path`` (requested package -> ... -> the
+    failing dependency); ``issues`` (one dict per dependency problem); ``system_requirements``
+    (declared, *not* checked: ``{package: text}``); ``confirmed_cause``, ``suspected_causes``
+    and ``suggestion``. A confirmed cause comes from R itself; a suspected cause is only
+    consistent with the failure (e.g. an unchecked system requirement)."""
+
+    def __init__(self, message: str, *, name: Optional[str] = None, r_message: str = "",
+                 r_classes: Sequence[str] = (), r_call: str = "", dependency: Optional[str] = None,
+                 dependency_path: Sequence[str] = (), issues: Sequence[dict] = (),
+                 system_requirements: Optional[dict] = None, confirmed_cause: str = "",
+                 suspected_causes: Sequence[str] = (), suggestion: str = ""):
+        super().__init__(message, name=name)
+        self.r_message = r_message
+        self.r_classes = tuple(r_classes)
+        self.r_call = r_call
+        self.dependency = dependency
+        self.dependency_path = tuple(dependency_path)
+        self.issues = tuple(issues)
+        self.system_requirements = dict(system_requirements or {})
+        self.confirmed_cause = confirmed_cause
+        self.suspected_causes = tuple(suspected_causes)
+        self.suggestion = suggestion
+
+
+class PackageDependencyError(PackageLoadError):
+    """A required dependency of the R package is missing or has an incompatible version
+    (detected before loading), or the package needs a newer R."""
 
 
 class PackageVersionError(PackageLoadError):
@@ -76,16 +105,26 @@ class RExecutionError(OMOPBridgeError, RuntimeError):
     """R signalled an error. The original R condition message is preserved."""
 
     def __init__(self, message: str, *, r_message: str = "", r_call: str = "",
-                 r_classes: Sequence[str] = (), function: Optional[str] = None):
+                 r_classes: Sequence[str] = (), function: Optional[str] = None,
+                 r_cause: Optional[dict] = None):
         super().__init__(message)
         self.r_message = r_message
         self.r_call = r_call
         self.r_classes = tuple(r_classes)
         self.function = function
+        #: the R parent condition (rlang ``parent``), if any: {"message": ..., "classes": [...]}
+        self.r_cause = r_cause
 
 
 class RWarning(UserWarning):
-    """Warning category for R warnings raised during a call."""
+    """Warning category for R warnings raised during a call.
+
+    Instances carry ``r_classes``: the R condition classes (e.g.
+    ``lifecycle_warning_deprecated``), so warnings can be told apart by R class."""
+
+    def __init__(self, message: str = "", r_classes: Sequence[str] = ()):
+        super().__init__(message)
+        self.r_classes = tuple(r_classes)
 
 
 class CompatibilityError(OMOPBridgeError):

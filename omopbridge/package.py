@@ -113,12 +113,15 @@ class Package:
         desc = read_description(self.path) or {}
         keep = ("Title", "Description", "License", "Depends", "Imports", "LinkingTo", "Suggests",
                 "URL", "BugReports", "Maintainer", "Packaged", "Built", "NeedsCompilation",
-                "biocViews")
+                "biocViews", "SystemRequirements")
         return {
             "name": self.name, "version": self.version,
             "path": self.path, "library": str(Path(self.path).parent),
             "description": {k: desc[k] for k in keep if k in desc},
             "provenance": package_provenance(self.path, desc),
+            # dependency closure check (cached): declared system requirements are reported,
+            # never claimed satisfied
+            "dependencies": self._runtime.dependency_report(self.name, self._lib_loc),
             "source": "reflection",
         }
 

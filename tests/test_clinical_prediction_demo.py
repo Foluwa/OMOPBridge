@@ -2,7 +2,11 @@
 dataset, R models (tidymodels, mlr3) and the Python model (scikit-learn) agree with an
 independent native R run, on each configured database engine."""
 import importlib.util
+import json
+import os
 import pathlib
+import subprocess
+import sys
 
 import pytest
 
@@ -33,9 +37,21 @@ def native():
     return _demo().native_reference()
 
 
+def _run_isolated(backend):
+    """The demo activates the feasibility Environment; run it in a fresh process so that
+    activation never leaks into the test process (and into later tests' install targets)."""
+    code = ("import json, sys; sys.path.insert(0, 'validation/demos'); import clinical_prediction as d; "
+            "print('RESULT ' + json.dumps(d.run(sys.argv[1]), default=str))")
+    p = subprocess.run([sys.executable, "-c", code, backend], capture_output=True, text=True, cwd=str(ROOT),
+                       env=dict(os.environ), timeout=1800, stdin=subprocess.DEVNULL)
+    lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
+    assert lines, p.stderr[-3000:]
+    return json.loads(lines[-1][7:])
+
+
 @pytest.mark.parametrize("backend", backends())
 def test_demo_matches_native_r(backend, native):
-    got = _demo().run(backend)
+    got = _run_isolated(backend)
     assert got["lazy_before_compute"]                                   # nothing materialised before compute()
     assert got["counts"]["train"]["n"] == native["n_train"] and got["counts"]["test"]["n"] == native["n_test"]
     assert got["counts"]["train"]["events"] + got["counts"]["test"]["events"] == native["events"]

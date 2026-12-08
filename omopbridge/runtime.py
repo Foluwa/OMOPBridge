@@ -77,21 +77,33 @@ local({
       as.name(".fn")
     }
     cl <- as.call(c(list(head), args))
-    warns <- character()
+    warns <- character(); wclasses <- character()
     out <- withCallingHandlers(
       tryCatch(list(ok = TRUE, value = eval(cl, env)),
-               error = function(e) list(
-                 ok = FALSE,
-                 message = conditionMessage(e),
-                 call = if (is.null(conditionCall(e))) "" else
-                   paste(deparse(conditionCall(e), nlines = 3L), collapse = "\n"),
-                 classes = class(e))),
+               error = function(e) h$error_record(e)),
       warning = function(w) {
         warns <<- c(warns, conditionMessage(w))
+        wclasses <<- c(wclasses, paste(class(w), collapse = ","))
         invokeRestart("muffleWarning")
       })
     out$warnings <- warns
+    out$warning_classes <- wclasses
     out
+  }
+
+  h$error_record <- function(e) {
+    parent <- if (is.list(e) && inherits(e$parent, "condition")) e$parent else NULL
+    r <- list(ok = FALSE, message = conditionMessage(e),
+              call = if (is.null(conditionCall(e))) "" else
+                paste(deparse(conditionCall(e), nlines = 3L), collapse = "\n"),
+              classes = class(e))
+    # optional fields are added only when present (list(x = NULL) would keep a NULL element)
+    if (!is.null(parent)) {
+      r$parent_message <- conditionMessage(parent)
+      r$parent_classes <- class(parent)
+    }
+    if (inherits(e, "packageNotFoundError") && is.character(e$package)) r$package <- e$package
+    r
   }
 
   h$protect <- function(fun, ...) {
@@ -101,12 +113,116 @@ local({
   }
 
   h$load_namespace <- function(name, lib_loc) {
-    res <- tryCatch({
+    warns <- character(); wclasses <- character()
+    res <- withCallingHandlers(tryCatch({
       if (is.null(lib_loc)) loadNamespace(name) else loadNamespace(name, lib.loc = lib_loc)
       list(ok = TRUE, message = "")
-    }, error = function(e) list(ok = FALSE, message = conditionMessage(e)))
+    }, error = function(e) {
+      r <- h$error_record(e)
+      # .onLoad failures wrap the original condition as text; R's own wording names a
+      # missing package in a nested loadNamespace() call
+      if (is.null(r$package)) {
+        m <- regmatches(r$message, regexec("there is no package called .([A-Za-z][A-Za-z0-9.]*).", r$message))[[1]]
+        if (length(m) == 2L) r$package <- m[2]
+      }
+      r
+    }), warning = function(w) {
+      warns <<- c(warns, conditionMessage(w))
+      wclasses <<- c(wclasses, paste(class(w), collapse = ","))
+      invokeRestart("muffleWarning")
+    })
+    res$warnings <- warns
+    res$warning_classes <- wclasses
     res$installed <- length(find.package(name, lib.loc = lib_loc, quiet = TRUE)) > 0L
     res
+  }
+
+  # Library search path and directory modification times: the dependency check is cached
+  # in Python until one of these directories changes (a package added, removed, replaced).
+  h$lib_stamp <- function(lib_loc) {
+    lp <- unique(normalizePath(c(lib_loc, .libPaths()), mustWork = FALSE))
+    list(libs = lp, mtimes = as.numeric(file.mtime(lp)), r_version = as.character(getRversion()))
+  }
+
+  # Read-only check of an installed package's dependency closure, from DESCRIPTION files,
+  # in the order loadNamespace() searches (requested lib_loc first, then .libPaths();
+  # already-loaded namespaces win). Required at run time: Depends and Imports (recursive),
+  # including "R (>= x)". Build time: LinkingTo. Optional: Suggests (direct only). Declared
+  # SystemRequirements are collected, not checked. No installation, no loading.
+  h$dependency_report <- function(name, lib_loc, optional) {
+    lp <- unique(c(lib_loc, .libPaths()))
+    descs <- new.env(parent = emptyenv())
+    desc_of <- function(pkg) {
+      if (exists(pkg, envir = descs, inherits = FALSE)) return(get(pkg, envir = descs))
+      path <- if (pkg %in% loadedNamespaces()) getNamespaceInfo(pkg, "path") else
+        find.package(pkg, lp, quiet = TRUE)[1L]
+      f <- if (length(path) && !is.na(path)) file.path(path, "DESCRIPTION") else NA_character_
+      d <- if (!is.na(f) && file.exists(f))
+        as.list(read.dcf(f, fields = c("Version", "Depends",
+          "Imports", "LinkingTo", "Suggests", "SystemRequirements"))[1L, ]) else NULL
+      if (!is.null(d)) {
+        d$loaded <- pkg %in% loadedNamespaces()
+        files <<- c(files, normalizePath(f))
+      }
+      assign(pkg, d, envir = descs)
+      d
+    }
+    parse <- function(x) {
+      if (is.null(x) || is.na(x) || !nzchar(trimws(x))) return(list())
+      parts <- trimws(strsplit(gsub("[[:space:]]+", " ", x), ",", fixed = TRUE)[[1L]])
+      lapply(parts[nzchar(parts)], function(p) {
+        m <- regmatches(p, regexec("^([A-Za-z][A-Za-z0-9.]*)[[:space:]]*(\\([[:space:]]*([<>=!]+)[[:space:]]*([^)]*[^)[:space:]])[[:space:]]*\\))?", p))[[1L]]
+        if (!length(m)) list(pkg = p, op = "", ver = "") else list(pkg = m[2L], op = m[4L], ver = m[5L])
+      })
+    }
+    ok_ver <- function(have, op, ver) {
+      if (!nzchar(op)) return(TRUE)
+      isTRUE(tryCatch(do.call(op, list(package_version(have), package_version(ver))),
+                      error = function(e) FALSE))
+    }
+    issue <- function(kind, dep, op, ver, have, path) list(kind = kind, dependency = dep,
+      required = if (nzchar(op)) paste(op, ver) else "", installed = have, path = path)
+    issues <- list(); sysreq <- list(); optional_missing <- character(); build_missing <- character()
+    files <- character()
+    seen <- character(); queue <- list(list(pkg = name, path = name))
+    while (length(queue)) {
+      item <- queue[[1L]]; queue <- queue[-1L]
+      if (item$pkg %in% seen) next
+      seen <- c(seen, item$pkg)
+      d <- desc_of(item$pkg)
+      if (is.null(d)) next
+      if (!is.null(d$SystemRequirements) && !is.na(d$SystemRequirements))
+        sysreq[[item$pkg]] <- gsub("[[:space:]]+", " ", d$SystemRequirements)
+      for (dep in c(parse(d$Depends), parse(d$Imports))) {
+        if (identical(dep$pkg, "R")) {
+          if (!ok_ver(as.character(getRversion()), dep$op, dep$ver))
+            issues[[length(issues) + 1L]] <- issue("r_version", "R", dep$op, dep$ver,
+                                                   as.character(getRversion()), item$path)
+          next
+        }
+        p <- c(item$path, dep$pkg)
+        dd <- desc_of(dep$pkg)
+        if (is.null(dd)) {
+          issues[[length(issues) + 1L]] <- issue("missing", dep$pkg, dep$op, dep$ver, "", p)
+          next
+        }
+        if (!ok_ver(dd$Version, dep$op, dep$ver))
+          issues[[length(issues) + 1L]] <- issue(if (isTRUE(dd$loaded)) "loaded_version" else "version",
+                                                 dep$pkg, dep$op, dep$ver, dd$Version, p)
+        # an already-loaded namespace had its own dependencies satisfied when it loaded
+        if (!(dep$pkg %in% seen) && !isTRUE(dd$loaded))
+          queue[[length(queue) + 1L]] <- list(pkg = dep$pkg, path = p)
+      }
+      if (identical(item$pkg, name) && isTRUE(optional)) {
+        for (dep in parse(d$Suggests))
+          if (is.null(desc_of(dep$pkg))) optional_missing <- c(optional_missing, dep$pkg)
+        for (dep in parse(d$LinkingTo))
+          if (is.null(desc_of(dep$pkg))) build_missing <- c(build_missing, dep$pkg)
+      }
+    }
+    list(found = !is.null(desc_of(name)), issues = issues, system_requirements = sysreq,
+         optional_missing = as.list(optional_missing), build_missing = as.list(build_missing),
+         checked = length(seen), files = as.list(unique(files)))
   }
 
   h$package_info <- function(name) {
@@ -562,16 +678,19 @@ class Runtime:
                 be.vector("character", list(arg_kinds), has_na=False)), quote=False)
             fields = record(be, res)
             if "warnings" in fields:
-                level = _caller_stacklevel()
-                for message in be.values(fields["warnings"]):
-                    warnings.warn(f"{label}: {message}", RWarning, stacklevel=level)
+                _reissue_warnings(label, be.values(fields["warnings"]),
+                                  be.values(fields["warning_classes"]) if "warning_classes" in fields else ())
             if not bool(be.values(fields["ok"])[0]):
                 message = str(be.values(fields["message"])[0])
                 r_call = str(be.values(fields["call"])[0])
                 where = f" in {r_call}" if r_call else ""
+                cause = None
+                if "parent_message" in fields:
+                    cause = {"message": str(be.values(fields["parent_message"])[0]),
+                             "classes": [str(c) for c in be.values(fields["parent_classes"])]}
                 raise RExecutionError(f"R error{where}: {message}", r_message=message, r_call=r_call,
                                       r_classes=[str(c) for c in be.values(fields["classes"])],
-                                      function=label)
+                                      function=label, r_cause=cause)
             return fields.get("value", be.null())
 
     def check_owned(self, obj: Any) -> Any:
@@ -646,26 +765,114 @@ class Runtime:
                     raise PackageInstallError(
                         f"cannot install {name!r}: no target library. Activate an Environment, "
                         "or pass lib=... / lib_loc=[...]")
+                if _restored_from_lock(target):
+                    raise PackageInstallError(
+                        f"cannot install {name!r} into {target}: that library was restored from a "
+                        "lockfile, so import_package() will not change it. Install explicitly and "
+                        "record a new lockfile, or use another Environment.")
                 install_package(name, version=spec, lib=target, update=policy == "update",
                                 environment=self.environment, **source_options)
                 target = os.path.realpath(os.fspath(target))
                 search = paths if paths is not None else _as_list(plain(self.run("session"), self)["lib_paths"])
                 if not search or os.path.realpath(search[0]) != target:
                     paths = [target] + [p for p in search if os.path.realpath(p) != target]
+        report: Dict[str, Any] = {}
+        if not status["loaded"]:
+            report, paths = self._ensure_dependencies(name, paths, policy, source_options)
         lib = None if paths is None else self.strs(paths)
         res = plain(self.run("load_namespace", self.strs([name]), lib or self.backend.null()))
+        _reissue_warnings(f"loading {name}", _as_list(res.get("warnings")),
+                          _as_list(res.get("warning_classes")))
         if not res["ok"]:
             if not res["installed"]:
                 where = " in " + ", ".join(lib) if lib is not None else ""
                 raise PackageNotFoundError(
                     f"R package {name!r} is not installed{where}. Install it with R "
                     f"(install.packages({name!r})) or pass lib_loc=...", name=name)
-            raise PackageLoadError(f"R package {name!r} failed to load: {res['message']}", name=name)
+            raise _load_error(name, res, report)
         pkg = Package(self, name, None if lib is None else list(lib))
         if spec and not spec.satisfied_by(pkg.version):
             raise VersionConflictError(f"loaded {name} {pkg.version}, which does not satisfy "
                                        f"version {spec}", name=name)
         return pkg
+
+    # -- dependency checks ----------------------------------------------------------
+    def dependency_report(self, name: str, lib_loc: Optional[Sequence[str]] = None, *,
+                          optional: bool = True) -> Dict[str, Any]:
+        """Read-only check of an installed package's dependency closure (DESCRIPTION files).
+
+        Returns ``issues`` (missing or incompatible required dependencies, including the R
+        version, each with its dependency path), ``system_requirements`` (declared, not
+        checked), ``optional_missing`` (Suggests) and ``build_missing`` (LinkingTo); the
+        last two only with ``optional=True`` (imports skip them: they never block loading).
+        Results without issues are cached until a library directory on the search path
+        changes (a package added, removed or replaced) or R changes."""
+        paths = None if lib_loc is None else [os.fspath(p) for p in lib_loc]
+        lib = self.strs(paths) if paths else self.backend.null()
+        stamp = plain(self.run("lib_stamp", lib))
+        key = (name, tuple(paths or ()), optional)
+        stamp_key = (tuple(_as_list(stamp["libs"])), tuple(_as_list(stamp["mtimes"])), stamp["r_version"])
+        cache = self.__dict__.setdefault("_dependency_cache", {})
+        hit = cache.get(key)
+        if hit is not None and hit[0] == stamp_key and hit[2] == _file_stamps(hit[1]["files"]):
+            return hit[1]
+        raw = plain(self.run("dependency_report", self.strs([name]), lib,
+                             self.backend.vector("logical", [optional], has_na=False)))
+        issues = []
+        for item in _as_list(raw.get("issues")):
+            item = dict(item)
+            item["path"] = _as_list(item.get("path"))
+            issues.append(item)
+        sysreq = dict(raw.get("system_requirements")) if isinstance(raw.get("system_requirements"), dict) else {}
+        report = {"package": name, "found": bool(raw.get("found")), "issues": issues,
+                  "system_requirements": sysreq,
+                  # "unknown": declared, but OMOPBridge has no reliable way to check it here.
+                  # "missing"/"satisfied" are reserved for a checker that can establish them.
+                  "system_requirement_status": {pkg: "unknown" for pkg in sysreq},
+                  "files": _as_list(raw.get("files")),
+                  "optional_missing": _as_list(raw.get("optional_missing")),
+                  "build_missing": _as_list(raw.get("build_missing")),
+                  "checked_packages": raw.get("checked")}
+        if not issues:
+            cache[key] = (stamp_key, report, _file_stamps(report["files"]))
+        return report
+
+    def _ensure_dependencies(self, name: str, paths: Optional[List[str]], policy: str,
+                             source_options: Dict[str, Any]):
+        """Check required dependencies before loading; install missing ones only when the
+        install policy allows it (never upgrades, never touches a lockfile-restored library)."""
+        from .environment import VersionSpec, install_package
+        report = self.dependency_report(name, paths, optional=False)
+        missing = [i for i in report["issues"] if i["kind"] == "missing"]
+        if missing and policy != "never":
+            target = source_options.get("lib") or (
+                self.environment.library if self.environment is not None else None) or (
+                paths[0] if paths else None)
+            if target is None:
+                raise _dependency_error(name, report, policy, note="no target library to install "
+                                        "into: activate an Environment or pass lib=...")
+            if _restored_from_lock(target):
+                raise _dependency_error(name, report, policy, note=f"the library {target} was "
+                                        "restored from a lockfile, so OMOPBridge will not change it. "
+                                        "Install the dependency explicitly and record a new lockfile, "
+                                        "or use another Environment")
+            done = set()
+            for issue in missing:
+                dep = issue["dependency"]
+                if dep in done:
+                    continue
+                done.add(dep)
+                install_package(dep, version=VersionSpec(issue["required"]) if issue["required"] else None,
+                                lib=target, environment=self.environment,
+                                repos=source_options.get("repos"))
+            target = os.path.realpath(os.fspath(target))
+            search = paths if paths is not None else _as_list(plain(self.run("session"), self)["lib_paths"])
+            if not search or os.path.realpath(search[0]) != target:
+                paths = [target] + [p for p in search if os.path.realpath(p) != target]
+            report = self.dependency_report(name, paths, optional=False)
+        if report["issues"]:
+            raise _dependency_error(name, report, policy)
+        return report, paths
 
     def _check_origin(self, name: str, lib: str, origin: Dict[str, Any], policy: str) -> None:
         """Refuse an installed copy whose recorded origin differs from the requested one."""
@@ -717,6 +924,114 @@ class Runtime:
 
 
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _file_stamps(files: Sequence[str]) -> tuple:
+    """Modification times of the DESCRIPTION files a dependency check read: an in-place
+    reinstall or upgrade of any package in the closure invalidates the cached result."""
+    out = []
+    for f in files:
+        try:
+            out.append(os.stat(f).st_mtime_ns)
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _restored_from_lock(library: Any) -> List[str]:
+    from .environment import read_provenance
+    return sorted(n for n, rec in read_provenance(library).items() if rec.get("restored_from_lock"))
+
+
+def _describe_issue(issue: Dict[str, Any]) -> str:
+    dep, req, have = issue["dependency"], issue.get("required") or "", issue.get("installed") or ""
+    via = " -> ".join(issue.get("path") or [])
+    if issue["kind"] == "r_version":
+        return f"needs R {req}, but this is R {have} (required by {via})"
+    if issue["kind"] == "missing":
+        return f"required dependency {dep}{' (' + req + ')' if req else ''} is not installed (path: {via})"
+    if issue["kind"] == "loaded_version":
+        return (f"required dependency {dep} {req} is already loaded in this process at version "
+                f"{have} (path: {via})")
+    return f"required dependency {dep} {req} is installed at version {have} (path: {via})"
+
+
+def _dependency_error(name: str, report: Dict[str, Any], policy: str, note: str = ""):
+    from .exceptions import PackageDependencyError
+    issues = report["issues"]
+    kinds = {i["kind"] for i in issues}
+    lines = [f"R package {name!r} cannot be loaded: " +
+             ("a required dependency is missing or incompatible" if len(issues) == 1 else
+              f"{len(issues)} required dependency problems") + " (checked before loading)."]
+    lines += [f"  - {_describe_issue(i)}" for i in issues]
+    tips = []
+    names = lambda kind: sorted({i["dependency"] for i in issues if i["kind"] == kind})
+    if "missing" in kinds:
+        tips.append(f"install {', '.join(names('missing'))}: import_package({name!r}, install=True) "
+                    "with an active Environment installs missing required dependencies, or "
+                    f"install_package({names('missing')[0]!r}, lib=...)" if policy == "never" else
+                    "the missing dependencies could not be installed")
+    if kinds & {"version"}:
+        first = next(i for i in issues if i["kind"] == "version")
+        tips.append("installed dependencies are never upgraded implicitly: install the required "
+                    f"version explicitly, e.g. install_package({first['dependency']!r}, "
+                    f"version={first['required']!r}, update=True, lib=...), or use another Environment")
+    if "loaded_version" in kinds:
+        tips.append("one R session holds one version of a package: use a fresh Python process")
+    if "r_version" in kinds:
+        tips.append("use a newer R installation (Environment(r_version=...) or configure(r_home=...))")
+    suggestion = "; ".join(([note] if note else []) + tips)
+    if suggestion:
+        lines.append("Resolution: " + suggestion + ".")
+    first = issues[0] if issues else {}
+    return PackageDependencyError(
+        "\n".join(lines), name=name, dependency=first.get("dependency"),
+        dependency_path=first.get("path") or (), issues=issues,
+        system_requirements=report.get("system_requirements"),
+        confirmed_cause=_describe_issue(first) if first else note, suggestion=suggestion)
+
+
+def _load_error(name: str, res: Dict[str, Any], report: Dict[str, Any]):
+    """PackageLoadError from a failed loadNamespace(): the original R message and classes,
+    the confirmed cause when R names it, and declared (unchecked) system requirements of the
+    dependency closure as suspected causes."""
+    message = str(res.get("message", ""))
+    classes = _as_list(res.get("classes"))
+    sysreq = report.get("system_requirements") or {}
+    confirmed = ""
+    if res.get("package"):
+        confirmed = f"R could not find package {res['package']!r} while loading {name!r}"
+    suspected = [f"declared system requirement of {pkg} (availability unknown, not checked): {text}"
+                 for pkg, text in sysreq.items()] if not confirmed else []
+    lines = [f"R package {name!r} failed to load: {message}"]
+    if confirmed:
+        lines.append(f"Confirmed cause: {confirmed}.")
+    if suspected:
+        lines.append("Possible causes (unverified):")
+        lines += [f"  - {s}" for s in suspected]
+    suggestion = (f"install {res['package']!r} into the library being used" if confirmed else
+                  "check the R error above; if it names a missing system library or runtime, "
+                  "install it outside OMOPBridge")
+    lines.append("Resolution: " + suggestion + ".")
+    cause = None
+    if res.get("parent_message") is not None:
+        cause = f"{res['parent_message']} ({', '.join(_as_list(res.get('parent_classes')))})"
+    return PackageLoadError(
+        "\n".join(lines), name=name, r_message=message, r_classes=classes,
+        r_call=str(res.get("call") or ""), dependency=res.get("package"),
+        system_requirements=sysreq, confirmed_cause=confirmed,
+        suspected_causes=suspected + ([f"R parent condition: {cause}"] if cause else []),
+        suggestion=suggestion)
+
+
+def _reissue_warnings(label: str, messages: Sequence[Any], classes: Sequence[Any] = ()) -> None:
+    """Re-issue captured R warnings as RWarning instances carrying their R classes,
+    attributed to the caller's line."""
+    level = _caller_stacklevel()
+    classes = list(classes)
+    for i, message in enumerate(messages):
+        cls = str(classes[i]).split(",") if i < len(classes) and classes[i] else []
+        warnings.warn(RWarning(f"{label}: {message}", cls), stacklevel=level)
 
 
 def _caller_stacklevel() -> int:

@@ -63,7 +63,7 @@ PROBE = textwrap.dedent('''
     rec = {}
     def describe(e):
         d = {"type": type(e).__name__, "mro": [c.__name__ for c in type(e).__mro__[1:4]], "message": str(e)}
-        for a in ("name", "r_message", "r_call", "r_classes", "function"):
+        for a in ("name", "r_message", "r_call", "r_classes", "function", "dependency", "dependency_path", "confirmed_cause", "suspected_causes", "r_cause"):
             if hasattr(e, a): d[a] = getattr(e, a)
         d["cause"] = repr(e.__cause__)[:300] if e.__cause__ else None
         d["context"] = repr(e.__context__)[:300] if e.__context__ else None
@@ -90,7 +90,7 @@ PROBE = textwrap.dedent('''
                 rec["package_info_keys"] = sorted(p.package_info()["description"])
         except Exception as e:
             rec["exception"] = describe(e)
-    rec["warnings"] = [f"{x.category.__name__}: {x.message}"[:300] for x in w]
+    rec["warnings"] = [f"{x.category.__name__}: {x.message} {getattr(x.message, 'r_classes', '')}"[:300] for x in w]
     print("RESULT " + json.dumps(rec, default=str))
 ''')
 

@@ -117,6 +117,40 @@ cc = import_package("CDMConnector", environment=env, version=">= 2.8, < 3")
   [ADR 0006](docs/decisions/0006-package-acquisition-and-runtime-selection.md). A specific
   backend can be forced.
 
+**Dependency checks before loading.** `import_package()` checks the requested package's
+required dependencies before loading it: recursive `Depends`/`Imports`, their version
+constraints, and the required R version. It reads the installed DESCRIPTION files.
+- **Missing or too old:** it raises `PackageDependencyError` (an `ImportError`). The error
+  names each failing dependency, its dependency path (`dA -> dB -> dC`), the installed and
+  required versions, and a resolution.
+- **Installing:** with `install=True` and an Environment, missing *required* dependencies are
+  installed with the same installer. Installed packages are never upgraded implicitly, and
+  a library restored from a lockfile is never changed.
+- **Optional and build-time:** missing `Suggests` and `LinkingTo` packages never block loading.
+  `pkg.package_info()["dependencies"]` lists them.
+- **System requirements:** `SystemRequirements` are reported verbatim with the status
+  `"unknown"` (`package_info()["dependencies"]["system_requirement_status"]`). OMOPBridge has no
+  reliable general check, so it never reports one as satisfied, and never as missing either
+  unless a check establishes that.
+- **Load failures:** a failed load raises `PackageLoadError` with the original R message,
+  `r_classes`, the confirmed cause when R names one, and declared system requirements as
+  *unverified* suspected causes. R warnings are `RWarning` instances with `r_classes`.
+- **Caching:** successful checks are cached until something on the search path changes: a
+  library directory, the DESCRIPTION file of any package in the closure (in-place upgrades),
+  the search path itself (another Environment) or the R version.
+- **Restored libraries:** `import_package(..., install=...)` never installs into a library
+  restored from a lockfile, neither the package nor its dependencies.
+- **Loaded namespaces:** the check describes what is installed. A package (or dependency)
+  already loaded in this R session stays at its loaded version: R cannot unload and reload
+  most namespaces safely. After installing or upgrading packages that are already loaded,
+  start a **fresh Python process** (a fresh embedded R) to use the new versions. A conflict
+  with an already-loaded version is reported as such.
+
+Measured cost on this Mac:
+- 30–160 ms the first time a package that isn't loaded yet is imported;
+- under 1 ms when cached;
+- unchanged (about 5 ms) for repeat imports.
+
 ### Selecting R and handling version conflicts
 
 ```python
