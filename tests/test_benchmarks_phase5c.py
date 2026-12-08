@@ -48,7 +48,7 @@ MUST_BE_FULL = {
 }
 BENCHMARKS = ["patient_profiles", "codelist_generator", "cohort_characteristics", "cohort_survival",
               "drug_utilisation", "omop_sketch", "vis_omop_results", "treatment_patterns",
-              "omop_study_builder"]
+              "omop_study_builder", "cohort_constructor"]
 
 
 def _available(spec):

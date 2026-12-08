@@ -36,7 +36,7 @@ R packages used across the notebooks:
 
 - **Data and connections:** omock, omopgenerics, CDMConnector, DBI, duckdb, dplyr,
   dbplyr. RPostgres is optional.
-- **Analysis:** OmopSketch, CodelistGenerator, PatientProfiles, CohortCharacteristics,
+- **Analysis:** OmopSketch, CodelistGenerator, CohortConstructor, PatientProfiles, CohortCharacteristics,
   IncidencePrevalence, CohortSurvival, DrugUtilisation, TreatmentPatterns,
   OmopStudyBuilder.
 - **Visualisation and reporting:** visOmopResults, ggplot2, gt, flextable, reactable,
@@ -59,7 +59,7 @@ are deleted at the end.
 | 01 | [Getting started](01_getting_started.ipynb) | importing R packages, function discovery, parameter introspection, metadata, calling R, converting to Python and pandas, errors and warnings | base R only |
 | 02 | [Database connectivity](02_database_connectivity.ipynb) | in-memory omock, DuckDB and optional PostgreSQL behind one shared workflow; read/write schemas, lazy queries, SQL, explicit collection | GiBleed |
 | 03 | [Database characterisation](03_database_characterisation.ipynb) | OmopSketch: snapshot, demographics, observation periods, clinical records, missing data, concept use, trends; gt tables, plots, widgets; empty results explained | GiBleed (DuckDB) |
-| 04 | [Cohort design](04_cohort_design.ipynb) | CodelistGenerator, CDMConnector, omopgenerics, PatientProfiles, CohortCharacteristics | GiBleed (DuckDB) |
+| 04 | [Cohort design](04_cohort_design.ipynb) | CodelistGenerator, CDMConnector, CohortConstructor (eligible study populations step by step with `RObject.pipe`: age, prior observation, indication, exclusion, first eligible exposure; attrition), omopgenerics, PatientProfiles, CohortCharacteristics | GiBleed (DuckDB) |
 | 05 | [Epidemiological analysis](05_epidemiological_analysis.ipynb) | IncidencePrevalence, CohortSurvival (including competing risks), DrugUtilisation, TreatmentPatterns | package synthetic data, GiBleed |
 | 06 | [Visualisation and reporting](06_visualisation_and_reporting.ipynb) | ggplot2 from Python, visOmopResults tables (gt, flextable, reactable), plots, plotly widgets, exporting and importing results | mock results, GiBleed |
 | 07 | [Advanced interoperability](07_advanced_interoperability.ipynb) | R installations, isolated environments, custom R packages, version requirements, lockfiles and restore, compatibility reports, CRAN/GitHub/r-universe/Bioconductor sources | temporary environment |

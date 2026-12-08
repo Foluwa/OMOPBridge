@@ -530,7 +530,7 @@ packages must be installed in R for their tests.
   reports, origin-checked reuse of installed copies, renv lockfiles with exact restore
   (phase 4).
 - Phase 5 (OMOP validation, performance and reproducibility) is complete through 5F:
-  native-R equivalence benchmarks for ten OMOP analytical packages, a performance and
+  native-R equivalence benchmarks for eleven OMOP analytical packages (CohortConstructor added 2026-12-08), a performance and
   scalability framework, and reproducibility manifests and lockfiles. Phase 5G (backend
   abstraction) is approved but **not implemented**; `RObject.native` is pending. See
   [docs/phase5-plan.md](docs/phase5-plan.md), whose status table is canonical.
