@@ -71,7 +71,7 @@ jobs:
       - name: Versions
         run: |
           R --version | head -1
-          python -c "import sys, importlib.metadata as m; print(sys.version); print(', '.join(f'{p} {m.version(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
+          python -c "import sys, importlib.metadata as m; print(sys.version); v = lambda p: next((d.version for d in m.distributions() if d.metadata['Name'].lower() == p), 'not installed'); print(', '.join(f'{p} {v(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
 
       - name: Universal core (original suite)
         if: always()

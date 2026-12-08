@@ -26,7 +26,7 @@ jobs:
         with:
           r-version: release
           use-public-rspm: true
-      - run: Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly"))'
+      - run: Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly", "remotes", "pak", "renv"))'
       - name: Make libR visible to embedded R (Linux; rpy2 ABI mode)
         if: runner.os == 'Linux'
         run: echo "LD_LIBRARY_PATH=$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
@@ -38,7 +38,7 @@ jobs:
       - name: Versions
         run: |
           R --version | head -1
-          python -c "import sys, importlib.metadata as m; print(sys.version); print(', '.join(f'{p} {m.version(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
+          python -c "import sys, importlib.metadata as m; print(sys.version); v = lambda p: next((d.version for d in m.distributions() if d.metadata['Name'].lower() == p), 'not installed'); print(', '.join(f'{p} {v(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
       - run: python -m pytest -rs --durations=25 --junitxml=junit-offline.xml
       - uses: actions/upload-artifact@v4
         if: always()
