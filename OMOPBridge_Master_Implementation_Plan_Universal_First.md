@@ -510,6 +510,37 @@ Release 0.1: universal installed-package loader and basic generic conversion/obj
 
 GitHub Actions remain manual-dispatch only until separately approved.
 
+### Agreed direction after the Phase 6 feasibility study and package health audit (2026-12-08)
+Evidence: `docs/feasibility/phase6-visualisation-artefacts.md`, `docs/audits/package-health-audit.md`.
+The guiding principle: keep OMOPBridge simple externally and handle the interoperability
+complexity internally. Four separately reviewed checkpoints come before Phase 7:
+
+1. **Dependency-aware `import_package()`.** There is still one entry point:
+   - check installation and R dependencies, recursive and version-constrained, including the
+     required R version, before loading;
+   - install missing *required* dependencies only under the existing install policy;
+   - expose declared `SystemRequirements`, reporting them as **unknown** when they cannot be
+     checked;
+   - cache successful checks, invalidating the cache when the libraries change;
+   - raise informative exceptions that keep R's message, condition classes, warnings,
+     dependency path and versions, and separate confirmed from suspected causes;
+   - reuse R's own tools (`installed.packages`, `tools::package_dependencies`,
+     `packageDescription`) and the existing installers. There is no new resolver.
+2. **`import_package(..., verify=True)`.** It loads the package first in a fresh embedded
+   OMOPBridge subprocess, in the same environment, and detects errors, native crashes,
+   timeouts and shutdown hangs. It never starts a subprocess unless asked. A pass means only
+   that the package loads within the tested environment.
+3. **Non-interactive embedded R by default,** through rpy2's documented `initr(interactive=...)`,
+   with an explicit opt-in before R starts. It never answers prompts automatically.
+4. **Phase 6 completion.** Add a minimal artefact manifest over an explicitly designated
+   output directory: relative paths, types, sizes and widget asset folders; no host paths;
+   safe with symlinks and path traversal; never deletes or overwrites. Also document
+   devices, overwrite behaviour, widget assets and Pandoc/Quarto. It is not a storage or
+   reporting system.
+
+Study-level checkpointing, retries, progress tracking and notifications belong to OMOPComposer.
+Java, reticulate, FeatureExtraction and PatientLevelPrediction remain pending Linux validation.
+
 ### Phase 3 record (verified 2026-12-04)
 
 Gate met with these verified capabilities: explicit installation into isolated
