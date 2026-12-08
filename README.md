@@ -258,6 +258,17 @@ dplyr.collect(q).to_pandas()                                             # expli
   native R. `dbFetch` batches stream with bounded client memory. For stable ML schemas,
   convert each batch with `.to_pandas(nullable=True)`; otherwise NULL-free batches use
   NumPy `int32`/`bool`. Details: `docs/audits/postgresql-validation.md`.
+
+**End-to-end clinical prediction** (notebook `examples/10_clinical_prediction.ipynb`;
+`docs/audits/clinical-prediction-demo.md`). It combines these pieces:
+- cohorts and features are built in the database with CDMConnector and PatientProfiles;
+- tidymodels and mlr3 models are fitted through OMOPBridge;
+- a scikit-learn model is fitted on DBI batches.
+
+Results equal native R on DuckDB and PostgreSQL 17. This shows computational equivalence,
+not clinical predictive validity. The batches bound retrieval; the model is fitted once on
+the concatenated data, not incrementally. This is a demonstration, not a replacement for
+PatientLevelPrediction. scikit-learn is needed only for the demonstration.
 - Other databases: not validated.
 
 ### Data frames, tibbles and lazy tables

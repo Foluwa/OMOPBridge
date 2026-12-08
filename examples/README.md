@@ -64,6 +64,8 @@ are deleted at the end.
 | 06 | [Visualisation and reporting](06_visualisation_and_reporting.ipynb) | ggplot2 from Python, visOmopResults tables (gt, flextable, reactable), plots, plotly widgets, exporting and importing results | mock results, GiBleed |
 | 07 | [Advanced interoperability](07_advanced_interoperability.ipynb) | R installations, isolated environments, custom R packages, version requirements, lockfiles and restore, compatibility reports, CRAN/GitHub/r-universe/Bioconductor sources | temporary environment |
 | 08 | [End-to-end research](08_end_to_end_research.ipynb) | a full study, from characterisation, codelists and cohorts to incidence, survival, export and OmopStudyBuilder scaffolding | GiBleed (DuckDB) |
+| 09 | [Database-native analytics](09_database_native_analytics.ipynb) | `RObject.pipe`, `r.expr` value binding, SQL inspection, `compute()` into a write schema, DBI batches | GiBleed (DuckDB) |
+| 10 | [Clinical prediction](10_clinical_prediction.ipynb) | cohorts and features in the database (CDMConnector, PatientProfiles); tidymodels and mlr3 models; a scikit-learn model on DBI batches; compared with native R. Needs scikit-learn (demonstration only) | GiBleed (DuckDB) |
 
 **Recommended order:** 01 → 02 → 03 → 04 → 05 → 06 → 08. Notebook 07 can be read at
 any point after 01. It matters when you need reproducible or pinned R environments.

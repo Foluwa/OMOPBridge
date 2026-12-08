@@ -82,7 +82,7 @@ SECRET = re.compile(r"(ghp_[A-Za-z0-9]{20,}|github_pat_|glpat-[A-Za-z0-9]|PGPASS
 HOME = re.compile(r"(?<![\w.~/-])(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+)")
 
 
-@pytest.mark.parametrize("pattern", ["examples/0*.ipynb", "examples/*.qmd", "examples/README.md",
+@pytest.mark.parametrize("pattern", ["examples/*.ipynb", "examples/*.qmd", "examples/README.md",
                                      "validation/**/*.json", "validation/**/*.R", "docs/**/*.md",
                                      "README.md"])   # Performance_Todo_64GB.md is local-only (git-ignored)
 def test_committed_artefacts_contain_no_credentials_or_home_paths(pattern):
