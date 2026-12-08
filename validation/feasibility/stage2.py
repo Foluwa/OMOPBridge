@@ -2,7 +2,9 @@
 PatientLevelPrediction). Every step runs in a disposable subprocess (a JVM or reticulate
 crash cannot take the caller down), once through OMOPBridge and once in native R, each on
 its own temporary copy of the GiBleed DuckDB file. Usage: stage2.py STEP [STEP ...]
-Requires JAVA_HOME (user-owned JDK) and the feasibility environment (stage2_install.py)."""
+Requires JAVA_HOME (user-owned JDK) and the feasibility environment (stage2_install.py).
+Steps: rjava, sql, featureextraction, plp_r (Cyclops lasso), plp_python (scikit-learn tree via
+reticulate; set RETICULATE_PYTHON to a Python with scikit-learn)."""
 import json
 import os
 import shutil
@@ -50,6 +52,64 @@ con <- connect(createConnectionDetails(dbms = "duckdb", server = DB))
 n <- renderTranslateQuerySql(con, "SELECT COUNT(*) AS n FROM @cdm_schema.person;", cdm_schema = "main"); ids <- querySql(con, "SELECT person_id FROM main.person ORDER BY person_id LIMIT 3")
 disconnect(con); out(list(pg = as.character(pg), sqlserver = as.character(ss), n = n[1, 1], ids = ids[[1]]))'''),
 }
+
+
+# FeatureExtraction and PatientLevelPrediction (experiment 8a). Both sides run the same R
+# function on the same GiBleed copy: through OMOPBridge (embedded R) and in native R.
+_COHORT_SQL = ("CREATE SCHEMA IF NOT EXISTS scratch; DROP TABLE IF EXISTS scratch.cohort; "
+               "CREATE TABLE scratch.cohort AS "
+               "SELECT 1 AS cohort_definition_id, person_id AS subject_id, MIN(drug_exposure_start_date) AS cohort_start_date, "
+               "MIN(drug_exposure_start_date) AS cohort_end_date FROM main.drug_exposure WHERE drug_concept_id IN "
+               "(SELECT descendant_concept_id FROM main.concept_ancestor WHERE ancestor_concept_id = 1118084) GROUP BY person_id "
+               "UNION ALL SELECT 2, person_id, MIN(condition_start_date), MIN(condition_start_date) FROM main.condition_occurrence "
+               "WHERE condition_concept_id = 192671 GROUP BY person_id;")
+_COV_R = ("FeatureExtraction::createCovariateSettings(useDemographicsGender = TRUE, useDemographicsAgeGroup = TRUE, "
+          "useConditionOccurrenceLongTerm = TRUE, longTermStartDays = -365, endDays = -1)")
+_PLP_R = '''function(db, out, model) {{
+  suppressPackageStartupMessages({{library(DatabaseConnector); library(PatientLevelPrediction)}})
+  details <- createConnectionDetails(dbms = "duckdb", server = db)
+  con <- connect(details); executeSql(con, "{sql}", progressBar = FALSE, reportOverallTime = FALSE); disconnect(con)
+  dd <- createDatabaseDetails(connectionDetails = details, cdmDatabaseSchema = "main", cdmDatabaseName = "GiBleed",
+    cdmDatabaseId = "GiBleed", cohortDatabaseSchema = "scratch", cohortTable = "cohort", outcomeDatabaseSchema = "scratch",
+    outcomeTable = "cohort", targetId = 1, outcomeIds = 2)
+  plpData <- getPlpData(databaseDetails = dd, covariateSettings = {cov}, restrictPlpDataSettings = createRestrictPlpDataSettings())
+  set.seed(42)
+  ms <- if (model == "lasso") setLassoLogisticRegression(seed = 42) else
+    setDecisionTree(seed = 42L, maxDepth = list(5L), minSamplesSplit = list(10), minSamplesLeaf = list(10), maxFeatures = list("sqrt"))
+  res <- runPlp(plpData = plpData, outcomeId = 2, analysisId = paste0("gibleed_", model),
+    populationSettings = createStudyPopulationSettings(riskWindowStart = 1, riskWindowEnd = 365, requireTimeAtRisk = FALSE),
+    splitSettings = createDefaultSplitSetting(testFraction = 0.25, splitSeed = 42), modelSettings = ms,
+    executeSettings = createExecuteSettings(runSplitData = TRUE, runSampleData = FALSE, runFeatureEngineering = FALSE,
+      runPreprocessData = TRUE, runModelDevelopment = TRUE, runCovariateSummary = FALSE), saveDirectory = out)
+  p <- res$prediction[order(res$prediction$rowId), ]
+  ev <- res$performanceEvaluation$evaluationStatistics
+  list(population = nrow(p), auc = ev[ev$metric == "AUROC", c("evaluation", "value")],
+       prediction_sum = sum(p$value), first_predictions = head(p$value, 20))
+}}'''.format(sql=_COHORT_SQL, cov=_COV_R)
+_FE_R = '''function(db) {{
+  suppressPackageStartupMessages({{library(DatabaseConnector); library(FeatureExtraction)}})
+  con <- connect(createConnectionDetails(dbms = "duckdb", server = db))
+  on.exit(disconnect(con))
+  executeSql(con, "{sql}", progressBar = FALSE, reportOverallTime = FALSE)
+  cd <- getDbCovariateData(connection = con, cdmDatabaseSchema = "main", cohortDatabaseSchema = "scratch",
+    cohortTable = "cohort", cohortIds = 1, covariateSettings = {cov}, rowIdField = "subject_id")
+  cov <- dplyr::collect(cd$covariates); cov <- cov[order(cov$rowId, cov$covariateId), ]
+  list(rows = nrow(cov), subjects = length(unique(cov$rowId)), covariates = nrow(dplyr::collect(cd$covariateRef)),
+       checksum = sum(as.numeric(cov$rowId) * 1e-6 + as.numeric(cov$covariateId) %% 1e6 * cov$covariateValue))
+}}'''.format(sql=_COHORT_SQL, cov=_COV_R)
+
+NEW_STEPS = {
+    "featureextraction": (
+        f'fe = r.eval({_FE_R!r}); out(fe(DB).to_python())',
+        f'f <- {_FE_R}; out(f(DB))'),
+    "plp_r": (
+        f'import tempfile; plp = r.eval({_PLP_R!r}); out(plp(DB, tempfile.mkdtemp(), "lasso").to_python())',
+        f'f <- {_PLP_R}; out(f(DB, tempfile(), "lasso"))'),
+    "plp_python": (
+        f'import tempfile; plp = r.eval({_PLP_R!r}); out(plp(DB, tempfile.mkdtemp(), "tree").to_python())',
+        f'f <- {_PLP_R}; out(f(DB, tempfile(), "tree"))'),
+}
+STEPS.update(NEW_STEPS)
 
 
 def run(step):

@@ -483,7 +483,7 @@ Research contribution candidates: cross-language OMOP interoperability, exact ob
 | 3 | Universal sources and versions | Local fixture and GitHub/CRAN installation; explicit versions, R selection, diagnostics; no silent upgrades |
 | 4 | Metadata and compatibility | JSON metadata, fixture signature changes, nonblocking reports, pinned environment restore |
 | 5 | OMOP domain validation | GiBleed cohort equivalence, omock, DuckDB and PostgreSQL 17.12 (both validated), specialised objects only as needed. Status: complete (5A–5G); see `docs/phase5-plan.md`, `docs/audits/postgresql-validation.md` |
-| 6 | Generic artefacts | Static plots, HTML widgets, file capture, manifests; non-OMOP examples |
+| 6 | Generic artefacts | Static plots, HTML widgets, file capture, manifests; non-OMOP examples. **Status: completed 2026-12-08**: every output type equals native R (`docs/feasibility/phase6-visualisation-artefacts.md`); `OutputDirectory` (explicit folder, safe paths, manifest with widget assets); non-interactive default; notebook 06 |
 | 7 | Generic applications | Isolated Shiny launch, readiness, stop, generated app support |
 | 8 | OmopViewer integration | Real upstream app generation and interactive smoke test |
 | 9 | Analytical expansion and reports (refined 2026-12-07, §8a; scope reduced 2026-12-08) | **Delivered ahead of Phase 9 (do not repeat):** <br>• batched retrieval of database tables (DBI pattern, `to_pandas(nullable=True)`, PostgreSQL streaming); <br>• write-schema materialisation (`compute(name=in_schema(...))`); <br>• `RObject.pipe` and safe `r.expr` binding (ADR 0012); <br>• the analytical feasibility study, stages 1–2; <br>• generic corrections: list columns of R objects, callable R functions and R6 methods; <br>• the end-to-end clinical prediction demonstration (tidymodels, mlr3, scikit-learn; DuckDB and PostgreSQL; computational equivalence only). <br>**Remaining:** <br>• sparse/covariate interchange, once FeatureExtraction runs (Linux, workstation 8a); <br>• PatientLevelPrediction through OMOPBridge (Linux); <br>• the JVM and reticulate decisions (S2-1, S2-2); <br>• Arrow, only with measured benefit; <br>• incremental/out-of-core training patterns, only if a workflow needs them; <br>• Quarto/R Markdown rendering is assessed in Phase 6 (§13). <br>No separate analytical engine |
@@ -539,6 +539,17 @@ complexity internally. Four separately reviewed checkpoints come before Phase 7:
    reporting system.
 
 Study-level checkpointing, retries, progress tracking and notifications belong to OMOPComposer.
+
+### Workstream status (2026-12-08)
+| Workstream | Implementation | Platform validation still outstanding |
+|---|---|---|
+| Package reliability | **completed** (`02dad11`, `bbdf3c5`, `4248974`): dependency-aware `import_package`, `verify=` probes, non-interactive default | none for the implemented scope; limitations documented in the README |
+| Phase 6 | **completed** (acceptance: offline suite 473 passed, 0 failed; notebook 06 from a fresh kernel; artefact scan clean) | none on macOS; visual appearance is checked by eye, not pixel-compared across machines |
+| Analytical feasibility | **implementation and currently feasible experiments completed**: stage 1 (forecast, fable, tidymodels, mlr3, Andromeda), the clinical prediction demo, incremental `partial_fit` training (DuckDB, PostgreSQL), sparse `dgCMatrix` ↔ SciPy exchange with no layer needed (`docs/feasibility/analytical-feasibility-completion.md`) | **Linux workstation experiment 8a**: rJava, SqlRender, DatabaseConnector, FeatureExtraction, PatientLevelPrediction (R and Python models) and reticulate shutdown through OMOPBridge. Pack prepared, native references done, **not executed** |
+
+Phase 9 items already delivered are listed in the roadmap above. Of Phase 9, only the
+Linux-dependent items, Arrow (only with measured benefit), and incremental patterns beyond
+the demonstration remain, the latter only if a workflow needs them.
 Java, reticulate, FeatureExtraction and PatientLevelPrediction remain pending Linux validation.
 
 ### Phase 3 record (verified 2026-12-04)
