@@ -674,6 +674,16 @@ def _date_values(sexp: Any, info: Dict[str, Any], be: Any) -> List[Optional[_dt.
     return out
 
 
+def _pandas_zone(tz: Optional[_dt.tzinfo]) -> Any:
+    """The zone for pandas by *name*, so every supported pandas version resolves it with its
+    own time-zone library (pandas < 2 cannot use zoneinfo objects)."""
+    if tz is None:
+        return None
+    if tz is _dt.timezone.utc:
+        return "UTC"
+    return getattr(tz, "key", None) or tz
+
+
 def _zone(name: Optional[str], rt: Any) -> Optional[_dt.tzinfo]:
     if not name:
         name = getattr(rt, "_local_tz", None)
@@ -862,7 +872,7 @@ def _pandas_column(sexp: Any, info: Dict[str, Any], rt: Any, nullable: bool = Fa
         days = _date_days(sexp, info, rt.backend)
         return pd.array(days.astype(_datetime_unit(days, "s")))
     if "POSIXct" in classes:
-        tz = _zone(info.get("tzone"), rt)
+        tz = _pandas_zone(_zone(info.get("tzone"), rt))
         ns = _posixct_ns(sexp, info["na"], rt.backend)    # exact to the nanosecond within datetime64[ns]
         if ns is not None:
             utc = pd.DatetimeIndex(ns).tz_localize("UTC")
