@@ -64,6 +64,10 @@ def _native(backend, data, write):
 
 @pytest.mark.parametrize("backend", backends())
 def test_eligibility_pipeline_matches_native_r(backend):
+    from conftest import r_missing_packages
+    missing = r_missing_packages(("CohortConstructor", "CodelistGenerator", "CDMConnector", "omock"))
+    if missing:
+        pytest.skip(f"OMOP R packages not installed: {missing}")
     from omopbridge import import_package, r
     cc, cg, omock, og, dplyr, DBI, cdmc, base = (import_package(n) for n in (
         "CohortConstructor", "CodelistGenerator", "omock", "omopgenerics", "dplyr", "DBI", "CDMConnector", "base"))

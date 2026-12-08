@@ -79,7 +79,8 @@ def canon(obj: Any) -> Dict[str, Any]:
         if "integer64" in cls:
             vals = [None if pd.isna(v) else str(int(v)) for v in col]
         elif "Date" in cls:
-            vals = [None if pd.isna(v) else v.strftime("%Y-%m-%d") for v in col]
+            # explicit zero padding: strftime("%Y") does not pad years < 1000 on Linux (glibc)
+            vals = [None if pd.isna(v) else f"{v.year:04d}-{v.month:02d}-{v.day:02d}" for v in col]
         elif "POSIXct" in cls:
             vals = [None if pd.isna(v) else repr(v.timestamp()) for v in col]
         elif "numeric" in cls or "difftime" in cls:

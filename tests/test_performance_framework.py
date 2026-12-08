@@ -61,7 +61,8 @@ def test_metric_categories():
 def test_peak_memory_is_measured_for_the_real_r_process(tmp_path):
     rscript = shutil.which("Rscript")
     small = perf.run_process([rscript, "--no-init-file", "-e", "invisible(1)"], perf._env(), 120, tmp_path / "a")
-    big = perf.run_process([rscript, "--no-init-file", "-e", "x <- numeric(1e8); invisible(sum(x))"],
+    # rep() writes every element: untouched zero-filled pages are not resident on Linux
+    big = perf.run_process([rscript, "--no-init-file", "-e", "x <- rep(1, 1e8); invisible(sum(x))"],
                            perf._env(), 120, tmp_path / "b")
     assert small["returncode"] == big["returncode"] == 0
     assert big["peak_rss_bytes"] - small["peak_rss_bytes"] > 600 * 2**20   # the 800 MB vector is seen
