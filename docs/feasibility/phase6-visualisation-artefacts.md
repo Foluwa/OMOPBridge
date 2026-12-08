@@ -73,3 +73,39 @@ the non-interactive runtime, not rendering.
 
 Java, reticulate, FeatureExtraction and PatientLevelPrediction remain pending Linux
 validation (workstation 8a).
+
+## Completion (2026-12-08)
+| Item | Outcome |
+|---|---|
+| P6-1 interactive embedded R | **fixed**: non-interactive by default, `configure(interactive=True)` opt-in (commit `4248974`) |
+| P6-2 implicit screen device | documented: write files explicitly (`ggsave`, `png()`/`dev.off()`) |
+| P6-3 devices left open after errors | documented (R semantics): close in `finally:` |
+| P6-4 `_files/` folder next to self-contained widgets | documented (upstream); listed in manifests |
+| P6-5 Jupyter rich display | unchanged: files displayed with `IPython.display` (notebook 06) |
+| P6-6 silent overwrites, output folders | **implemented**: `OutputDirectory` (below) |
+| Base-graphics PNG difference | **resolved**: 174 pixels differed, all in the y-axis label; see below |
+
+**Base-graphics labels.** R derives default axis labels from the argument *expression*
+(`deparse(substitute(x))`). OMOPBridge binds arguments to symbols before calling R, so
+`plot(x)` gets `.arg1`, or the argument name, where native R shows `1:10`. With explicit
+`xlab=`/`ylab=`, the OMOPBridge and native-R PNGs are **byte-identical** (same SHA-256). The
+device, colour profile and metadata were never the cause. No code change: this is how calls
+from another language bind arguments, and it is documented.
+
+**`OutputDirectory`** (`omopbridge/artifacts.py`). It manages an explicitly designated folder
+for files written by R functions:
+- it creates the folder only with `create=True`;
+- `path(name)` stays inside the folder. It refuses `..`, absolute names and symlinked
+  components, and refuses existing names unless `overwrite=True`;
+- `manifest()` lists new and changed files only: relative path, kind (from content), media
+  type, size, SHA-256 and HTML assets. It also lists skipped symlinks, and never includes
+  absolute paths.
+
+It never deletes, moves or overwrites. Tests: `tests/test_artifacts.py` covers preparation,
+path traversal, symlinks, pre-existing files, and R outputs (PNG/SVG/PDF, a plotly widget
+with its `lib/` assets). Notebook 06 demonstrates it.
+
+**Under the non-interactive default** all ten notebooks, including 06, ran without changes
+apart from R's own output routing (cli messages on stderr). The Phase 6 probe results above
+were produced before the default changed. Their R calls write files explicitly, so they
+are unaffected.

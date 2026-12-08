@@ -484,6 +484,44 @@ CDMConnector) are never collected implicitly. Summarise them in the database, th
 collect explicitly: `dplyr.collect(dplyr.count(tbl)).to_pandas()`. Phase 5 validation
 status and plan: [docs/phase5-plan.md](docs/phase5-plan.md).
 
+### Plots, tables, widgets and reports (output files)
+
+R packages write their own files: `ggsave` (PNG, SVG, PDF), `htmlwidgets::saveWidget`
+(plotly, reactable, DT), `gt::gtsave`, flextable's `save_as_*`, `rmarkdown::render` and
+`quarto::quarto_render`. Through OMOPBridge these produce the same files as in native R
+(`docs/feasibility/phase6-visualisation-artefacts.md`). To keep outputs in one explicitly
+designated folder and know exactly what was produced, use `OutputDirectory`:
+
+```python
+from omopbridge import OutputDirectory
+
+out = OutputDirectory("results/figures", create=True)          # created only when asked
+ggplot2.ggsave(filename=out.path("survival.png"), plot=plot, width=7, height=4)
+htmlwidgets.saveWidget(widget, file=out.path("widgets/km.html"), selfcontained=False, libdir="lib")
+out.manifest()["files"]   # new/changed files: relative path, kind, media type, bytes, sha256, HTML assets
+```
+
+- **Paths:** `out.path(name)` stays inside the folder. It refuses `..`, absolute names and
+  symlinks, and refuses existing names unless `overwrite=True`, because R functions overwrite
+  silently.
+- **Manifest:** `manifest()` lists only files that are new or changed since the folder was
+  opened, never pre-existing ones (unless `include_existing=True`). It records the local
+  assets each HTML file needs (e.g. an htmlwidget's `lib/` folder) and never contains
+  absolute paths. Nothing is ever deleted.
+- **Scope:** `OutputDirectory` is not a storage system, renderer or report engine. The R
+  packages remain responsible for the content.
+- **Path protection is not a sandbox:** `OutputDirectory` checks the names *you* pass through
+  `out.path()`. It does not confine R: an R function can still write wherever its own
+  arguments, defaults or code tell it to (temporary files, caches, other paths). Run
+  untrusted R code in a separate, restricted process.
+
+**Rendering notes:**
+- Write files explicitly (`ggsave`, a `png()`/`dev.off()` pair), and close devices in
+  `finally:` after errors.
+- Pass `xlab=`/`ylab=` to base graphics. Default labels come from the argument expression,
+  which differs when OMOPBridge passes values.
+- Self-contained widgets, R Markdown and Quarto need Pandoc (and the Quarto CLI).
+
 ### Metadata for applications
 
 ```python
