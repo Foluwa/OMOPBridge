@@ -11,7 +11,7 @@ from .exceptions import (AmbiguousNameError, ArgumentError, CompatibilityError, 
                          ConversionError, ExportNotFoundError,
                          IntegerOverflowError, InvalidHandleError, OMOPBridgeError,
                          PackageDependencyError, PackageInstallError, PackageLoadError, PackageNotFoundError,
-                         PackageVersionError, RExecutionError, RuntimeSelectionError,
+                         PackageVerificationError, PackageVersionError, RExecutionError, RuntimeSelectionError,
                          RuntimeStateError, RuntimeUnavailableError, RWarning, VersionConflictError)
 from .objects import RObject
 from .package import Package, RFunction
@@ -28,7 +28,7 @@ __all__ = [
     "snapshot", "validate_arguments", "Environment", "ExportNotFoundError",
     "InstallResult", "IntegerOverflowError", "InvalidHandleError", "OMOPBridgeError", "Package",
     "PackageDependencyError", "PackageInstallError", "PackageLoadError", "PackageNotFoundError",
-    "PackageVersionError", "R",
+    "PackageVerificationError", "PackageVersionError", "R",
     "RExecutionError", "RFunction", "RInstallation", "RObject", "RWarning", "Runtime",
     "RuntimeSelectionError", "RuntimeStateError", "RuntimeUnavailableError", "VersionConflictError",
     "VersionSpec", "configure", "diagnostics", "find_r_installations", "import_package",

@@ -143,6 +143,148 @@ def _subprocess_env(r_home: Optional[str]) -> Dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("R_") or k in keep}
 
 
+# -- isolated package probes ----------------------------------------------------------
+# A fresh Python process with its own embedded R: loads one package exactly as the caller's
+# runtime would (same R installation, Environment and library paths) and reports back. A
+# native crash, hang or broken shutdown then affects only this process.
+_PROBE_CHILD = r"""
+import json, sys
+req = json.loads(sys.argv[1])
+def emit(kind, d):
+    sys.stdout.write("OMB_PROBE " + kind + " " + json.dumps(d, default=str) + "\n")
+    sys.stdout.flush()
+try:
+    import omopbridge as ob
+    env = None
+    if req["environment"]:
+        e = req["environment"]
+        env = ob.Environment(path=e["path"], isolated=e["isolated"], r_home=req["r_home"])
+    rt = ob.configure(r_home=req["r_home"], environment=env)
+    emit("dependencies", rt.dependency_report(req["name"], req["lib_loc"]))
+    ob.import_package(req["name"], lib_loc=req["lib_loc"])
+    if req["smoke"]:
+        ob.r.eval(req["smoke"])
+    emit("result", {"ok": True})
+except BaseException as exc:
+    emit("result", {"ok": False, "type": type(exc).__name__, "message": str(exc)[-4000:],
+                    "r_classes": list(getattr(exc, "r_classes", ()))})
+"""
+
+
+def _kill_process_tree(proc: "subprocess.Popen") -> None:
+    """Terminate the probe and everything it started (its process group): a JVM, a shell
+    command or a helper process must not outlive a timed-out or hung probe."""
+    import signal
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)         # the group outlives its leader's exit
+        except (ProcessLookupError, PermissionError):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+
+
+def _signal_name(code: Optional[int]) -> Optional[str]:
+    if code is None or code >= 0:
+        return None
+    import signal
+    try:
+        return signal.Signals(-code).name
+    except ValueError:
+        return f"signal {-code}"
+
+
+def _probe_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, r_home: Optional[str] = None,
+                   environment: Optional["Environment"] = None, smoke: Optional[str] = None,
+                   timeout: float = 300.0, shutdown_timeout: float = 30.0) -> Dict[str, Any]:
+    """Load ``name`` (and run the optional R ``smoke`` expression) in a fresh, isolated
+    OMOPBridge process and classify what happened.
+
+    ``outcome``: ``ok``, ``error`` (ordinary R/Python error), ``crashed`` (killed by a
+    signal), ``timeout`` (no result within ``timeout`` seconds) or ``shutdown_hang`` (the
+    result arrived but the process did not exit within ``shutdown_timeout``). Fresh
+    processes only (never a fork of an initialised R); stdin is closed, so an R prompt cannot
+    wait for input; the working directory is a temporary folder, so crash reports written
+    there (e.g. JVM ``hs_err_pid*.log``) are summarised and then removed with it. Output is
+    redacted."""
+    import json
+    import sys
+    import threading
+    import time
+    req = {"name": name, "lib_loc": [os.fspath(p) for p in lib_loc] if lib_loc else None,
+           "r_home": r_home, "smoke": smoke,
+           "environment": None if environment is None else
+           {"path": str(environment.path), "isolated": environment.isolated}}
+    with tempfile.TemporaryDirectory(prefix="omopbridge-probe-") as tmp:
+        started = time.monotonic()
+        proc = subprocess.Popen([sys.executable, "-c", _PROBE_CHILD, json.dumps(req)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=tmp,
+                                env=_subprocess_env(r_home),
+                                start_new_session=os.name == "posix")   # own process group
+
+        messages: Dict[str, Any] = {}
+        got_result = threading.Event()
+        err_lines: List[str] = []
+
+        def read_out() -> None:
+            for line in proc.stdout:                       # type: ignore[union-attr]
+                if line.startswith("OMB_PROBE "):
+                    kind, _, payload = line[len("OMB_PROBE "):].partition(" ")
+                    try:
+                        messages[kind] = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if kind == "result":
+                        got_result.set()
+
+        def read_err() -> None:
+            for line in proc.stderr:                       # type: ignore[union-attr]
+                err_lines.append(line)
+                del err_lines[:-200]
+
+        readers = [threading.Thread(target=f, daemon=True) for f in (read_out, read_err)]
+        for t in readers:
+            t.start()
+        deadline = started + timeout
+        while not got_result.is_set() and proc.poll() is None and time.monotonic() < deadline:
+            got_result.wait(0.05)
+        outcome = None
+        if got_result.is_set():
+            try:
+                proc.wait(timeout=shutdown_timeout)
+            except subprocess.TimeoutExpired:
+                outcome = "shutdown_hang"
+        elif proc.poll() is None:
+            outcome = "timeout"
+        _kill_process_tree(proc)
+        for t in readers:
+            t.join(timeout=5)
+        reports = []
+        for f in sorted(Path(tmp).glob("hs_err_pid*.log")):
+            head = [l.strip() for l in f.read_text(errors="replace").splitlines()[:12] if l.startswith("#")]
+            reports.append(redact(f"{f.name}: " + " | ".join(h.lstrip("# ") for h in head if h.strip("# "))))
+    result = messages.get("result")
+    code = proc.returncode
+    if outcome is None:
+        if result is not None and result.get("ok") and code == 0:
+            outcome = "ok"
+        elif code is not None and code < 0 and not (result or {}).get("ok"):
+            outcome = "crashed"
+        elif result is not None and result.get("ok"):
+            outcome = "ok" if code == 0 else "error"     # loaded, but exited abnormally
+        else:
+            outcome = "error"
+    return {"package": name, "outcome": outcome, "result": result,
+            "dependencies": messages.get("dependencies"),
+            "exit_code": None if outcome in ("timeout", "shutdown_hang") else code,
+            "signal": _signal_name(code) if outcome == "crashed" else None,
+            "seconds": round(time.monotonic() - started, 2),
+            "stderr_tail": redact("".join(err_lines))[-2000:], "crash_reports": reports,
+            "smoke": smoke}
+
+
 _KV_R = r"""
 .omb_kv_out <- function(x) {
   vals <- vapply(x, function(v) utils::URLencode(enc2utf8(paste(as.character(v), collapse = "\n")),

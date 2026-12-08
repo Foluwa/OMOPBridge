@@ -700,7 +700,8 @@ class Runtime:
 
     # -- packages ---------------------------------------------------------------
     def import_package(self, name: str, *, lib_loc: Optional[Sequence[str]] = None,
-                       version: Any = None, install: Any = False, **source_options: Any):
+                       version: Any = None, install: Any = False, verify: Any = False,
+                       **source_options: Any):
         """Load an installed R package namespace and return its :class:`Package` proxy.
 
         ``version``: exact version or constraint the loaded package must satisfy.
@@ -708,6 +709,13 @@ class Runtime:
         installed copy satisfies the request), or "update" (reinstall explicitly).
         Installation needs a target library (active Environment, ``lib=`` or
         ``lib_loc[0]``) and accepts the source options of :func:`install_package`.
+        ``verify``: False (default), True, an R expression to run after loading (a smoke
+        test), or ``{"smoke": ..., "timeout": s, "shutdown_timeout": s}``. The package is
+        then first loaded in a fresh, isolated OMOPBridge process with the same R,
+        Environment and libraries; only if that succeeds is it loaded here. Otherwise
+        :class:`PackageVerificationError` reports an error, native crash, timeout or
+        shutdown hang. A pass shows the package *loads* (and the smoke test runs) in this
+        environment, not that every function works or is scientifically validated.
         """
         from .environment import VersionSpec, install_package
         from .package import Package
@@ -779,6 +787,8 @@ class Runtime:
         report: Dict[str, Any] = {}
         if not status["loaded"]:
             report, paths = self._ensure_dependencies(name, paths, policy, source_options)
+            if verify:
+                self._verify(name, paths, verify, report)
         lib = None if paths is None else self.strs(paths)
         res = plain(self.run("load_namespace", self.strs([name]), lib or self.backend.null()))
         _reissue_warnings(f"loading {name}", _as_list(res.get("warnings")),
@@ -873,6 +883,66 @@ class Runtime:
         if report["issues"]:
             raise _dependency_error(name, report, policy)
         return report, paths
+
+    def _verify(self, name: str, paths: Optional[List[str]], verify: Any,
+                report: Dict[str, Any]) -> Dict[str, Any]:
+        """Load ``name`` first in an isolated probe process (see import_package ``verify``).
+        Successful probes are remembered for this runtime until the package's dependency
+        closure changes on disk."""
+        from .environment import _probe_package
+        from .exceptions import PackageVerificationError
+        opts: Dict[str, Any] = {"smoke": None, "timeout": 300.0, "shutdown_timeout": 30.0}
+        if isinstance(verify, str):
+            opts["smoke"] = verify
+        elif isinstance(verify, dict):
+            unknown = set(verify) - set(opts)
+            if unknown:
+                raise ValueError(f"verify options must be among {sorted(opts)}; got {sorted(unknown)}")
+            opts.update(verify)
+        elif verify is not True:
+            raise ValueError("verify must be False, True, an R expression (smoke test) or a dict")
+        # everything the probe's outcome can depend on: package, libraries, R, the full verify
+        # options, and the process environment variables (JAVA_HOME, PATH, R_*, ...)
+        key = (name, tuple(paths or ()), self.r_home, tuple(sorted(opts.items())),
+               hash(tuple(sorted(os.environ.items()))))
+        stamps = _file_stamps(report.get("files") or [])
+        cache = self.__dict__.setdefault("_verify_cache", {})
+        if cache.get(key, (None,))[0] == stamps:
+            return cache[key][1]
+        rec = _probe_package(name, lib_loc=paths, r_home=self.r_home, environment=self.environment,
+                             smoke=opts["smoke"], timeout=float(opts["timeout"]),
+                             shutdown_timeout=float(opts["shutdown_timeout"]))
+        if rec["outcome"] == "ok":
+            cache[key] = (stamps, rec)
+            return rec
+        what = f"{name!r}" + (f" (smoke test {opts['smoke']!r})" if opts["smoke"] else "")
+        child = rec.get("result") or {}
+        explain = {
+            "error": f"failed in the probe process: {child.get('type', 'error')}: "
+                     f"{child.get('message') or 'exit code %s' % rec['exit_code']}",
+            "crashed": f"crashed the probe process ({rec['signal']}): a native crash, which would "
+                       "also terminate this Python process",
+            "timeout": f"did not finish within {opts['timeout']:.0f} s in the probe process",
+            "shutdown_hang": "loaded in the probe process, but the process could not exit within "
+                             f"{opts['shutdown_timeout']:.0f} s (an R exit finalizer did not "
+                             "return); loading it here could make this process hang at exit",
+        }[rec["outcome"]]
+        lines = [f"verification of R package {what} {explain}.",
+                 f"It was NOT loaded into this runtime (probe: {rec['seconds']} s)."]
+        if rec["crash_reports"]:
+            lines.append("Crash report(s): " + "; ".join(rec["crash_reports"]))
+        if rec["outcome"] != "error" and rec["stderr_tail"].strip():
+            lines.append("Probe stderr (tail):\n" + rec["stderr_tail"][-800:])
+        lines.append("Resolution: inspect the error above. import_package() without verify= "
+                     "loads it in this process regardless (at your own risk); running the work "
+                     "in a separate process avoids the failure affecting this one.")
+        raise PackageVerificationError(
+            "\n".join(lines), outcome=rec["outcome"], signal=rec["signal"],
+            exit_code=rec["exit_code"], stderr_tail=rec["stderr_tail"],
+            crash_reports=rec["crash_reports"], name=name,
+            r_message=child.get("message", "") if rec["outcome"] == "error" else "",
+            r_classes=child.get("r_classes", ()), system_requirements=report.get("system_requirements"),
+            confirmed_cause=explain, suggestion="see message")
 
     def _check_origin(self, name: str, lib: str, origin: Dict[str, Any], policy: str) -> None:
         """Refuse an installed copy whose recorded origin differs from the requested one."""
@@ -1134,17 +1204,19 @@ def diagnostics() -> Dict[str, Any]:
 
 
 def import_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, version: Any = None,
-                   install: Any = False, environment: Any = None, **source_options: Any):
+                   install: Any = False, environment: Any = None, verify: Any = False,
+                   **source_options: Any):
     """Import an installed R package as a dynamic Python proxy.
 
     ``version`` (exact or constraint) is checked before loading; ``install`` and
-    ``environment`` enable explicit installation (see :meth:`Runtime.import_package`).
+    ``environment`` enable explicit installation; ``verify`` first loads the package in an
+    isolated probe process (see :meth:`Runtime.import_package`).
 
     No wrapper or registry entry is needed: exports and signatures are discovered
     from the live R namespace. ``lib_loc`` restricts the search to those libraries.
     """
     return configure(environment=environment).import_package(
-        name, lib_loc=lib_loc, version=version, install=install, **source_options)
+        name, lib_loc=lib_loc, version=version, install=install, verify=verify, **source_options)
 
 
 class R:

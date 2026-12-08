@@ -62,6 +62,27 @@ class PackageDependencyError(PackageLoadError):
     (detected before loading), or the package needs a newer R."""
 
 
+class PackageVerificationError(PackageLoadError):
+    """``import_package(..., verify=...)``: loading the package in an isolated probe process
+    failed, so it was **not** loaded into this runtime.
+
+    ``outcome`` is ``"error"`` (an ordinary R or Python error), ``"crashed"`` (the process
+    was killed by a signal, e.g. a native crash), ``"timeout"`` or ``"shutdown_hang"`` (the
+    package loaded, but the process could not exit). ``signal``, ``exit_code`` and
+    ``stderr_tail`` (redacted) describe the probe process; ``crash_reports`` summarises any
+    native crash report files it wrote (e.g. JVM ``hs_err_pid*.log``)."""
+
+    def __init__(self, message: str, *, outcome: str, signal: Optional[str] = None,
+                 exit_code: Optional[int] = None, stderr_tail: str = "",
+                 crash_reports: Sequence[str] = (), **kwargs):
+        super().__init__(message, **kwargs)
+        self.outcome = outcome
+        self.signal = signal
+        self.exit_code = exit_code
+        self.stderr_tail = stderr_tail
+        self.crash_reports = tuple(crash_reports)
+
+
 class PackageVersionError(PackageLoadError):
     """No installed copy of the R package satisfies the requested version."""
 

@@ -151,6 +151,29 @@ Measured cost on this Mac:
 - under 1 ms when cached;
 - unchanged (about 5 ms) for repeat imports.
 
+**Verified imports (optional).** `import_package("pkg", verify=True)` first loads the package
+in a fresh, isolated OMOPBridge process: same R, Environment and libraries, with stdin closed.
+- **Outcome:** only if that succeeds is the package loaded into your session. Otherwise
+  `PackageVerificationError` says what happened (`.outcome`):
+  - `"error"`: an ordinary R error;
+  - `"crashed"`: killed by a signal, e.g. a native crash, which would also have killed your process;
+  - `"timeout"`;
+  - `"shutdown_hang"`: the package loaded, but the process could not exit.
+- **Smoke test:** pass R code to run after loading, e.g. `verify="rJava::.jinit()"`, or
+  `verify={"smoke": ..., "timeout": 300, "shutdown_timeout": 30}`.
+- **Diagnostics:** crash reports such as JVM `hs_err_pid*.log` are summarised in the error,
+  and output is redacted.
+- **Cost:** ordinary imports never start a subprocess. A verified import costs one extra R
+  start, a few seconds, and is remembered until the package's dependency closure changes.
+- **Command line:** `omopbridge doctor --package rJava --environment feasibility --not-isolated
+  --smoke "rJava::.jinit()"` reports the same probe together with the dependency check and the
+  declared system requirements.
+
+A pass means the package **loads** (and the smoke test runs) in this environment. It does not
+mean every function is safe or scientifically validated. On macOS arm64, for example, rJava
+*loads* in embedded R but `.jinit()` crashes the JVM, and reticulate works but hangs at
+shutdown (`docs/feasibility/analytical-feasibility-stage2.md`).
+
 ### Selecting R and handling version conflicts
 
 ```python

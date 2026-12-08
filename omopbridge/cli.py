@@ -50,9 +50,57 @@ def _embedded_probe(r_home: Optional[str]) -> Dict[str, Any]:
     return {"ok": True, **json.loads(out.stdout.strip().splitlines()[-1])}
 
 
+def _package_checks(name: str, r_home: Optional[str], environment: Any, smoke: Optional[str],
+                    timeout: float) -> List[Dict[str, str]]:
+    from .environment import Environment, _probe_package
+    env = Environment(environment) if isinstance(environment, str) else environment
+    rec = _probe_package(name, r_home=r_home or default_r_home(), environment=env, smoke=smoke,
+                         timeout=timeout)
+    out: List[Dict[str, str]] = []
+    deps = rec.get("dependencies") or {}
+    if deps:
+        issues = deps.get("issues") or []
+        out.append(_check(f"package:{name}:dependencies", ERROR if issues else OK,
+                          "; ".join(f"{i['kind']} {i['dependency']} {i.get('required') or ''} "
+                                    f"(installed {i.get('installed') or 'no'}; path "
+                                    f"{' -> '.join(i.get('path') or [])})" for i in issues)
+                          or f"{deps.get('checked_packages')} package(s) in the required closure, "
+                             "all present with compatible versions",
+                          "import_package(..., install=True) with an Environment installs missing "
+                          "required dependencies; versions are never upgraded implicitly" if issues else ""))
+        for pkg, text in sorted((deps.get("system_requirements") or {}).items()):
+            out.append(_check(f"package:{name}:system_requirements:{pkg}", WARN,
+                              f"unknown (declared, not checkable here): {text}",
+                              "check these outside OMOPBridge if the package fails to load"))
+        if deps.get("optional_missing"):
+            out.append(_check(f"package:{name}:optional", OK, "missing optional (Suggests): " +
+                              ", ".join(deps["optional_missing"])))
+    elif rec["outcome"] != "ok":
+        out.append(_check(f"package:{name}:installed", ERROR, "probe produced no dependency report",
+                          "is the package installed in the selected library/Environment?"))
+    child = rec.get("result") or {}
+    detail = {"ok": f"loaded{' and smoke test passed' if smoke else ''} in an isolated embedded "
+                    f"process ({rec['seconds']} s)",
+              "error": f"{child.get('type', 'error')}: {(child.get('message') or '').splitlines()[0] if child.get('message') else 'exit %s' % rec['exit_code']}",
+              "crashed": f"native crash ({rec['signal']})" + (f"; {rec['crash_reports'][0]}" if rec["crash_reports"] else ""),
+              "timeout": f"no result within {timeout:.0f} s",
+              "shutdown_hang": "loaded, but the process could not exit (an exit finalizer did not return)"}[rec["outcome"]]
+    out.append(_check(f"package:{name}:embedded_load", OK if rec["outcome"] == "ok" else ERROR, redact(detail),
+                      "" if rec["outcome"] == "ok" else "see docs/audits/package-health-audit.md; "
+                      "loading compatibility only, not functional validation"))
+    return out
+
+
 def doctor(r_home: Optional[str] = None, *, library: Optional[str] = None,
-           network: bool = False) -> Dict[str, Any]:
-    """Collect runtime and dependency diagnostics with actionable hints."""
+           network: bool = False, package: Optional[str] = None, environment: Any = None,
+           smoke: Optional[str] = None, timeout: float = 300.0) -> Dict[str, Any]:
+    """Collect runtime and dependency diagnostics with actionable hints.
+
+    ``package``: also check one R package in an isolated probe process (the same mechanism
+    as ``import_package(..., verify=True)``): its required dependencies, its declared system
+    requirements (reported as unknown), and whether it loads in the embedded R (and runs
+    the optional ``smoke`` R expression) without an error, crash, timeout or shutdown hang.
+    ``environment``: an :class:`Environment` (or its name) whose libraries to use."""
     checks: List[Dict[str, str]] = []
     py_ok = sys.version_info >= (3, 9)
     checks.append(_check("python", OK if py_ok else ERROR,
@@ -130,6 +178,8 @@ def doctor(r_home: Optional[str] = None, *, library: Optional[str] = None,
                              f"R {probe.get('r_version')} at {probe.get('r_home')}" if probe["ok"]
                              else redact(probe["error"]),
                              "" if probe["ok"] else "check R_HOME, architecture and RPY2_CFFI_MODE"))
+    if package:
+        checks.extend(_package_checks(package, r_home, environment, smoke, timeout))
     for mod in ("numpy", "pandas"):
         v = _module_version(mod)
         checks.append(_check(f"python:{mod}", OK if v else WARN, v or "not installed",
@@ -195,6 +245,13 @@ def _run(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cli_environment(args: argparse.Namespace) -> Any:
+    if not args.environment:
+        return None
+    from .environment import Environment
+    return Environment(args.environment, isolated=not args.not_isolated)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="omopbridge", description="OMOPBridge utilities")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -203,6 +260,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     doc.add_argument("--library", help="a target library to check for installation")
     doc.add_argument("--network", action="store_true", help="also check repository reachability")
     doc.add_argument("--json", action="store_true", help="machine-readable output")
+    doc.add_argument("--package", help="also check this R package in an isolated probe process")
+    doc.add_argument("--environment", help="OMOPBridge Environment name whose library to use")
+    doc.add_argument("--not-isolated", action="store_true",
+                     help="with --environment: also see the user R library (Environment(isolated=False))")
+    doc.add_argument("--smoke", help="R expression to run after loading --package")
+    doc.add_argument("--timeout", type=float, default=300.0, help="probe timeout in seconds")
     meta = sub.add_parser("metadata", help="export package metadata as JSON")
     meta.add_argument("package")
     meta.add_argument("--lib", action="append", help="library to load from (repeatable)")
@@ -226,7 +289,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command != "doctor":
         return _run(args)
-    report = doctor(args.r_home, library=args.library, network=args.network)
+    report = doctor(args.r_home, library=args.library, network=args.network, package=args.package,
+                    environment=_cli_environment(args), smoke=args.smoke, timeout=args.timeout)
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:
