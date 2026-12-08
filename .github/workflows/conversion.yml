@@ -6,6 +6,9 @@
 #   push:
 #     branches: [main]
 #
+# Every test step runs even if an earlier one failed (if: always()); any failure still
+# fails the job. JUnit files are uploaded in all cases.
+#
 # Runs OMOPBridge's public conversion contract plus the core conversion, precision and
 # runtime-safety suites, and the package-reliability, non-interactive, artifact and
 # interop-correction suites (so they also run on macOS). No OMOP packages, databases servers or network access are used
@@ -32,7 +35,7 @@ jobs:
         include:
           - {os: ubuntu-latest, python: "3.12", deps: current}
           - {os: macos-latest,  python: "3.12", deps: current}
-          - {os: ubuntu-latest, python: "3.9",  deps: minimum}
+          - {os: ubuntu-24.04,  python: "3.9",  deps: minimum}   # 3.9 is not offered on newer images
     env:
       RPY2_CFFI_MODE: ABI           # canonical mode (README): no compiler needed for rpy2
       OMOPBRIDGE_CONVERSION_OUTCOMES: conversion-outcomes.json
@@ -49,6 +52,10 @@ jobs:
           Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly"))'
           Rscript -e 'for (p in c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly")) stopifnot(requireNamespace(p, quietly = TRUE))'
 
+      - name: Make libR visible to embedded R (Linux; rpy2 ABI mode)
+        if: runner.os == 'Linux'
+        run: echo "LD_LIBRARY_PATH=$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -64,9 +71,10 @@ jobs:
       - name: Versions
         run: |
           R --version | head -1
-          python -c "import sys, numpy, pandas, rpy2; print(sys.version); print('numpy', numpy.__version__, 'pandas', pandas.__version__, 'rpy2', rpy2.__version__)"
+          python -c "import sys, importlib.metadata as m; print(sys.version); print(', '.join(f'{p} {m.version(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
 
       - name: Universal core (original suite)
+        if: always()
         run: python -m pytest tests/test_core.py tests/test_universal.py -rs --junitxml=junit-core.xml
 
       - name: Conversion contract (public API, backend independent)

@@ -177,7 +177,10 @@ def doctor(r_home: Optional[str] = None, *, library: Optional[str] = None,
         checks.append(_check("embedded_r", OK if probe["ok"] else ERROR,
                              f"R {probe.get('r_version')} at {probe.get('r_home')}" if probe["ok"]
                              else redact(probe["error"]),
-                             "" if probe["ok"] else "check R_HOME, architecture and RPY2_CFFI_MODE"))
+                             "" if probe["ok"] else "check R_HOME, architecture and RPY2_CFFI_MODE"
+                             + ("; on Linux, if libR.so cannot be opened, add R's lib folder: "
+                                "export LD_LIBRARY_PATH=\"$(R RHOME)/lib:$LD_LIBRARY_PATH\""
+                                if sys.platform.startswith("linux") else "")))
     if package:
         checks.extend(_package_checks(package, r_home, environment, smoke, timeout))
     for mod in ("numpy", "pandas"):

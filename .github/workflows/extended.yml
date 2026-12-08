@@ -27,11 +27,19 @@ jobs:
           r-version: release
           use-public-rspm: true
       - run: Rscript -e 'install.packages(c("bit64", "tibble", "data.table", "Matrix", "R6", "DBI", "duckdb", "dplyr", "dbplyr", "omopgenerics", "ggplot2", "svglite", "htmlwidgets", "plotly"))'
+      - name: Make libR visible to embedded R (Linux; rpy2 ABI mode)
+        if: runner.os == 'Linux'
+        run: echo "LD_LIBRARY_PATH=$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[test]"
-      - run: python -m pytest -rs --junitxml=junit-offline.xml
+      - name: Versions
+        run: |
+          R --version | head -1
+          python -c "import sys, importlib.metadata as m; print(sys.version); print(', '.join(f'{p} {m.version(p)}' for p in ('numpy', 'pandas', 'rpy2', 'rpy2-rinterface', 'pytest')))"
+      - run: python -m pytest -rs --durations=25 --junitxml=junit-offline.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

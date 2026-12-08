@@ -32,6 +32,18 @@ by itself. Set `RPY2_CFFI_MODE=ABI` before starting Python only if R fails to st
 "Error importing in API mode" note that includes your environment's path; setting the
 variable removes it. This is the canonical guidance; the other documents refer here.
 
+**Linux: `LD_LIBRARY_PATH`.** rpy2's ABI mode loads `libR.so` at run time. When R is installed
+outside the system library folders (for example under `/opt/R`, as in CI images or rig), R's
+own packages then fail with `libR.so: cannot open shared object file`. Add R's library folder
+before starting Python:
+
+```bash
+export LD_LIBRARY_PATH="$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+`omopbridge doctor` suggests this on Linux when R does not start. The CI workflows set it the
+same way.
+
 `omopbridge doctor` checks Python, rpy2, the R installations it can find, the selected R
 and whether its architecture matches Python, library paths, R installer tooling, a real
 C compile-and-link probe, git/make, and that rpy2 can start R. It prints a fix for each
