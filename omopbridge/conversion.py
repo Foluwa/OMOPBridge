@@ -903,13 +903,27 @@ def _pandas(sexp: Any, info: Dict[str, Any], rt: Any, nullable: bool = False) ->
         cols = [_pandas_column(rt.backend.item(sexp, i), inspect(rt.backend.item(sexp, i), rt), rt, nullable)
                 for i in range(len(names))]
         index = None if info["auto_rownames"] else pd.Index(info["rownames"])
-        frame = pd.DataFrame(dict(enumerate(cols)), index=index)
+        # Character columns are object arrays with None for NA (the conversion contract). Wrap
+        # them as object Series so pandas >= 3 does not re-infer its string dtype (NaN for NA).
+        # (each wrapped column carries the frame's own index: no alignment against row names)
+        frame = pd.DataFrame({i: _keep_object(c, pd, index=index) for i, c in enumerate(cols)},
+                             index=index)
         if index is None:
             frame.index = pd.RangeIndex(len(frame))
         frame.columns = names
         return frame
     column = _pandas_column(sexp, info, rt, nullable)
-    return pd.Series(column, index=info["names"])
+    return _keep_object(column, pd, index=info["names"])
+
+
+def _keep_object(column: Any, pd: Any, index: Any = None) -> Any:
+    """A Series that keeps an object ndarray as object dtype (pandas >= 3 would otherwise
+    infer its string dtype, turning None into NaN); other columns pass through unchanged."""
+    import numpy as np
+    if isinstance(column, np.ndarray) and column.dtype == object:
+        return pd.Series(column, index=index, dtype=object, copy=False)
+    return pd.Series(column, index=index) if index is not None else (
+        column if isinstance(column, pd.Series) else pd.Series(column))
 
 
 def to_python(obj: RObject, converter: Optional[str] = None, nullable: bool = False) -> Any:
