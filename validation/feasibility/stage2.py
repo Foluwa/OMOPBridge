@@ -140,7 +140,7 @@ def agree(step, res):
     if "error" in a or "error" in b:
         return False
     if not step.startswith("plp"):
-        return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+        return a == b          # value equality (42 == 42.0), not serialised text
     auc = lambda d: {r["evaluation"]: r["value"] for r in d["auc"]}
     return (a["population"] == b["population"] and
             all(abs(auc(a)[k] - auc(b)[k]) <= 1e-6 for k in auc(b)) and
