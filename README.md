@@ -46,6 +46,15 @@ export LD_LIBRARY_PATH="$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 `omopbridge doctor` suggests this on Linux when R does not start. The CI workflows set it the
 same way.
 
+More generally, native `R`/`Rscript` sources R's `etc/ldpaths` at start-up, which also adds
+the JVM's library folder for rJava (after `R CMD javareconf`). Embedded R bypasses that
+script, so on Linux rJava fails with `.onLoad failed` unless the same path is exported
+before Python starts:
+
+```bash
+export LD_LIBRARY_PATH="$(R_HOME=$(R RHOME) sh -c '. "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')"
+```
+
 `omopbridge doctor` checks Python, rpy2, the R installations it can find, the selected R
 and whether its architecture matches Python, library paths, R installer tooling, a real
 C compile-and-link probe, git/make, and that rpy2 can start R. It prints a fix for each

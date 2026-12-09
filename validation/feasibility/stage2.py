@@ -118,7 +118,8 @@ def run(step):
     for side in ("omopbridge", "native_r"):
         with tempfile.TemporaryDirectory() as tmp:
             db = str(Path(tmp) / "gibleed.duckdb")
-            shutil.copy(GIBLEED, db)                       # never touch the checksummed original
+            if step != "rjava":                            # rjava uses no data
+                shutil.copy(GIBLEED, db)                   # never touch the checksummed original
             if side == "omopbridge":
                 cmd = [sys.executable, "-c", PY_HEAD + py_body, db]
             else:

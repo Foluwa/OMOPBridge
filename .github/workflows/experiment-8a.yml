@@ -64,6 +64,13 @@ jobs:
         timeout-minutes: 25
         run: |
           sudo -E R CMD javareconf > "$EVIDENCE/2_javareconf.log" 2>&1
+          # Embedded R bypasses the R/Rscript start-up script, which sources etc/ldpaths to put
+          # R's lib folder and the JVM's lib/server (libjvm.so) on LD_LIBRARY_PATH. Export the
+          # same value for this and the following steps (it must be set before Python starts).
+          LDP=$(R_HOME=$(R RHOME) sh -c '. "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')
+          echo "LD_LIBRARY_PATH=$LDP" >> "$GITHUB_ENV"
+          echo "R etc/ldpaths LD_LIBRARY_PATH: $LDP" | tee "$EVIDENCE/2_ldpaths.txt"
+          export LD_LIBRARY_PATH="$LDP"
           python - <<'EOF'
           from omopbridge import Environment
           env = Environment("feasibility", isolated=False)
