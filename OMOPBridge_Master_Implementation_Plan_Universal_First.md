@@ -555,8 +555,17 @@ the manual-only workflows run on free standard runners:
 - experiment 8a: as above.
 
 The first runs found and fixed pandas 3, pandas-minimum, NumPy 1.x and Linux peak-memory
-defects. Candidate CI additions (benchmarks, PostgreSQL service containers, notebooks,
-restoration) are listed there for separate approval.
+defects. **Independent scientific validation (2026-12-09, `validation.yml`, commit `5e8deeb`):**
+- Ubuntu + PostgreSQL 17: 491 passed, 0 failed;
+- macOS: 474 passed, 0 failed;
+- all 11 benchmarks have no failed result set on either platform;
+- notebooks 01–10 run on both;
+- clean lockfile restoration: 112/112 packages, exact versions; duckdb at its locked commit
+  with unverified origin.
+
+It found and fixed a Linux defect (`LD_LIBRARY_PATH` order for Python subprocesses after R
+starts). Still open: the benchmarks on PostgreSQL (3a), plus the formal performance and
+scalability work on dedicated hardware.
 
 Phase 9 items already delivered are listed in the roadmap above. Of Phase 9, only the
 Linux-dependent items, Arrow (only with measured benefit), and incremental patterns beyond

@@ -9,6 +9,7 @@ experiment 8a). No secrets are used. Logs and artifacts contain runner paths onl
 |---|---|
 | `conversion.yml` | Ubuntu and macOS (Python 3.12, current dependencies) and the minimum supported configuration (Ubuntu 24.04, Python 3.9, pandas 2.0, NumPy 1.21, rpy2 3.5). Suites: core, the conversion contract, conversion and precision, runtime safety (rpy2), package reliability, non-interactive R, artifacts, interop corrections |
 | `extended.yml` | Ubuntu: the full offline suite |
+| `validation.yml` | Independent scientific validation (below): Ubuntu with a PostgreSQL 17 service container, and macOS, with a shared, cached setup (`.github/actions/omop-setup`); optional clean lockfile restoration |
 | `experiment-8a.yml` | Ubuntu 24.04: Java-based OHDSI packages and reticulate through OMOPBridge vs native R (`docs/feasibility/linux-experiment-8a.md`) |
 
 ## Baseline (2026-12-09, commit `dfbcb63`)
@@ -62,18 +63,103 @@ Through OMOPBridge, **equal to native R on the same runner:**
 - PatientLevelPrediction's Python classifier: no result within 600 s through OMOPBridge;
   native R completes.
 
+## Independent scientific validation (2026-12-09)
+**Run:** https://github.com/Foluwa/OMOPBridge/actions/runs/48321292157, commit `5e8deeb`
+(evidence artifacts `validation-ubuntu` and `validation-macos`: JUnit XML, every benchmark's
+native-R and OMOPBridge records and report, executed notebooks, package versions, the GiBleed
+checksum).
+
+**Environment:** R 4.6.2, Python 3.12, rpy2 3.6.9, NumPy 2.5.5, pandas 3.1.2, scikit-learn
+1.9.1, and the 125 R packages of `.github/r-packages.txt` as current binaries, with the full
+version list in the artifact. GiBleed SHA-256 `ab5cf8a9…`, equal to the pinned value on both
+platforms.
+
+| Job | Suite | Notebooks 01–10 | Demonstrations | Duration |
+|---|---|---|---|---|
+| Ubuntu 24.04 + PostgreSQL 17 (service container) | **491 passed, 0 failed**, 12 skipped | **10/10**; artefact scan 14 passed | sparse and incremental learning on DuckDB and PostgreSQL: pass | 54 min |
+| macOS (arm64) | **474 passed, 0 failed**, 29 skipped | **10/10**; artefact scan 14 passed | – | 40 min |
+
+**Scientific benchmarks:** native R and OMOPBridge run in independent processes on the same
+runner, under the existing tolerance policy.
+
+| Benchmark | Ubuntu | macOS |
+|---|---|---|
+| codelist_generator | 26 exact | 26 exact |
+| cohort_characteristics | 18 exact | 16 exact, 2 equivalent |
+| cohort_constructor | 17 exact | 17 exact |
+| cohort_survival | 16 exact | 16 exact |
+| drug_utilisation | 23 exact | 22 exact, 1 equivalent |
+| incidence_prevalence | 19 exact | 19 exact |
+| omop_sketch | 48 exact, 1 equivalent, 2 not validated | the same |
+| omop_study_builder | 3 exact | 3 exact |
+| patient_profiles | 11 exact | 11 exact |
+| treatment_patterns | 22 exact, 1 not validated | 21 exact, 1 equivalent, 1 not validated |
+| vis_omop_results | 20 exact | 20 exact |
+
+**No result set failed.** "Not validated" are the documented `KNOWN_NOT_VALIDATED` cases.
+"Equivalent" means within the declared floating-point tolerance.
+
+**Other results:**
+- **PostgreSQL integration:** 17 PostgreSQL-parametrised tests passed against the disposable
+  service container. They cover connectivity, lazy SQL, cohort generation and equivalence
+  with native R, integer64 precision, transactions and rollback, schema isolation, DBI
+  streaming, nullable schemas and cleanup. One more is skipped by declaration: the
+  conversion contract's server case, which those tests validate.
+- **Clinical prediction demo:** the test ran and passed on both platforms.
+- **Demonstrations:** sparse round trip exact and `identical()`. Incremental learning used
+  1,800 rows with at most 500 held, a stable schema, AUC 0.574 on both engines, and 0
+  schemas left afterwards.
+- **Notebooks:** all 10 ran from fresh kernels in non-interactive R, and the artefact scan of
+  the executed notebooks passed (no credentials, no home paths).
+- **Clean restoration (`restore-linux`, run 48299449728, R 4.5.2):** 112 of 112 packages
+  restored into an empty library in 42 min. 111 are at exactly the locked version. duckdb is
+  at exactly the locked GitHub commit `ca768a98…`, but its origin is unverified in the lock,
+  so it was restored only with `allow_unverified=True`. No version was substituted.
+
+**Skips** (every one states a reason):
+- 9 network tests (opt-in);
+- 2 conversion-contract cases declared not yet validated (non-UTF-8 locales; the server case
+  validated by the PostgreSQL tests);
+- 1 interoperability test that needs the stage-1 feasibility packages (fable and others),
+  which this workflow does not install;
+- macOS also skips its 17 PostgreSQL variants, because GitHub has no service containers on
+  macOS.
+
+**Found and fixed by these runs:**
+- `758859f`: **a genuine OMOPBridge defect on Linux.** After embedded R started, R's library
+  path put system folders before Python's own, so Python subprocesses started afterwards
+  (`verify=` probes, snapshots, user subprocesses) could load the system's libpython. It was
+  seen on Ubuntu 24.04, whose system Python is also 3.12.
+- `c52376b`: the validation framework's R-side date encoding now pads years below 1000 on
+  Linux. omop_study_builder uses a wide console on both sides, so messages that contain paths
+  of different lengths wrap identically.
+- `efbbcb3`, `5e8deeb`: missing CI dependencies (graphics libraries; patchwork) and the
+  dataset location.
+- The demonstrations reported Linux peak memory in the wrong unit (`ru_maxrss` is in KiB on
+  Linux).
+
+No assertion, tolerance or skip was loosened.
+
+**Limits of this evidence:**
+- Run times on shared runners are not performance evidence.
+- Benchmarks use current package versions, the same on both sides; exact locked versions are
+  covered by the restoration job.
+- reticulate-based workflows are unsupported (experiment 8a).
+- Formal performance, large-scale memory, the 5M/10M-patient runs, controlled timing
+  comparisons and database scalability remain on dedicated hardware.
+
 ## What else could move to GitHub Actions
 Standard runners suit **functional and scientific equivalence**, not timing. Each candidate
 reuses existing validation code:
 
 | Candidate | Reuses | Feasibility on standard runners | Recommendation |
 |---|---|---|---|
-| 11 scientific benchmarks on Ubuntu and macOS | `python -m validation.runner`; benchmark tests | the OMOP R stack installs as Linux binaries (P3M; about 15–25 min); GiBleed through omock with its checksum | **yes**: a separate manual workflow; it gives cross-platform scientific equivalence |
-| PostgreSQL integration | `tests/db_backends.py`, `OMOPBRIDGE_POSTGRES_URL`; the digest-pinned `postgres:17` image | GitHub service containers on Ubuntu | **yes**: add to extended or the benchmark workflow (disposable server; credentials generated per run, never secrets) |
-| Notebook execution | `examples/*.ipynb`, the artefact scan | needs the OMOP stack and Jupyter | yes, together with the benchmarks |
-| Clean environment restoration (workstation item 7) | `omopbridge.restore` with `validation/validation.lock.json` | Linux runners can compile; rebuilding about 110 packages takes long | yes, occasional; it removes a workstation item |
-| Sparse and incremental-learning demonstrations | `validation/demos/*.py` | small; scikit-learn and SciPy needed | yes, cheap; it is a demonstration, not a performance claim |
+| 11 scientific benchmarks on Ubuntu and macOS | `python -m validation.runner`; benchmark tests | the OMOP R stack installs as Linux binaries (P3M; about 15–25 min); GiBleed through omock with its checksum | **done** (`validation.yml`) |
+| PostgreSQL integration | `tests/db_backends.py`, `OMOPBRIDGE_POSTGRES_URL`; the digest-pinned `postgres:17` image | GitHub service containers on Ubuntu | **done**: integration tests on a service container. The benchmarks themselves still run on DuckDB; benchmarks on PostgreSQL remain open (workstation item 3a) |
+| Notebook execution | `examples/*.ipynb`, the artefact scan | needs the OMOP stack and Jupyter | **done** |
+| Clean environment restoration (workstation item 7) | `omopbridge.restore` with `validation/validation.lock.json` | Linux runners can compile; rebuilding about 110 packages takes long | **done** (`restore-linux`) |
+| Sparse and incremental-learning demonstrations | `validation/demos/*.py` | small; scikit-learn and SciPy needed | **done** |
 | More Python (3.10, 3.11, 3.13) and R (oldrel, devel) | `conversion.yml` matrix | cheap | yes, a few rows |
 | Phase 5G performance acceptance, large CDM (1M/10M), memory scaling | `validation/performance.py` | shared, variable runners; 10M needs about 48 GB | **no**: keep on dedicated hardware with controlled conditions |
 
-None of these is implemented yet. They are proposals for separate approval.
+Implemented items are marked done. Python 3.10, 3.11 and 3.13 rows, R oldrel/devel and benchmarks on PostgreSQL remain proposals.

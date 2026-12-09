@@ -14,7 +14,9 @@ for the architecture decisions.
 ## Prerequisites and install
 
 - R ≥ 4.x on `PATH` (or `R_HOME` set). Validated with R 4.5.2 on macOS arm64, and in CI
-  with R 4.6.2 on Ubuntu (x86_64) and macOS (arm64) (`docs/ci-validation.md`).
+  with R 4.6.2 on Ubuntu (x86_64) and macOS (arm64): all 11 scientific benchmarks, PostgreSQL
+  17 integration, notebooks 01–10, and a clean restoration of the validation lockfile on R 4.5.2
+  (`docs/ci-validation.md`).
 - Python ≥ 3.9 and rpy2 ≥ 3.5. Validated with Python 3.9.6 and rpy2 3.6.9 locally; in CI
   with Python 3.12 (rpy2 3.6.9) and the minimum configuration (Python 3.9, rpy2 3.5.17).
 - Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0) for array and data-frame conversion.
