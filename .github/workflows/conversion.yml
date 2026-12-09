@@ -25,7 +25,8 @@ permissions:
 jobs:
   contract:
     name: ${{ matrix.os }} · Python ${{ matrix.python }} · ${{ matrix.deps }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}             # standard free GitHub-hosted runners only
+    timeout-minutes: 45
     # The "minimum" row checks the declared lower bounds; it is reported, and only claimed
     # as supported once it has passed.
     continue-on-error: ${{ matrix.deps == 'minimum' }}
@@ -106,3 +107,4 @@ jobs:
             conversion-compatibility.json
             conversion-outcomes.json
           if-no-files-found: warn
+          retention-days: 14

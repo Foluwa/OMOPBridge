@@ -17,7 +17,8 @@ permissions:
 
 jobs:
   offline-suite:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest                # standard free GitHub-hosted runner
+    timeout-minutes: 60
     env:
       RPY2_CFFI_MODE: ABI
     steps:
@@ -45,3 +46,4 @@ jobs:
         with:
           name: extended-offline
           path: junit-offline.xml
+          retention-days: 14
