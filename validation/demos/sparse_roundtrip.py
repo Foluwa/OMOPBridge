@@ -44,7 +44,7 @@ def run(rows=100_000, cols=2_000, density=0.0005):
                                dims=r.vector(list(csc.shape), "integer"))
     return {"dim": list(dim), "nnz": int(csc.nnz), "r_nnz": int(Matrix.nnzero(m)),
             "triplets_exact": bool(exact), "round_trip_identical_in_R": bool(base.identical(back, m)),
-            "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20),
+            "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024) / 2**20),
             "dense_would_need_mb": round(dim[0] * dim[1] * 8 / 2**20)}
 
 

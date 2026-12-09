@@ -33,7 +33,7 @@ TARGET_CONCEPT, OUTCOME_CONCEPT = 1118084, 192671
 
 
 def _rss_mb():
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024) / 2**20
 
 
 def _connect(backend, DBI, base, r):
