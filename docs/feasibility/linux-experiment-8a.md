@@ -1,6 +1,6 @@
 # Workstation experiment 8a: Java-based OHDSI packages and reticulate on Linux
 
-Status: **prepared, not executed.** It needs a Linux machine; macOS arm64 cannot run these
+Status: **prepared; executed through `.github/workflows/experiment-8a.yml` (results below once available).** It needs a Linux machine; macOS arm64 cannot run these
 packages inside rpy2-embedded R (see `analytical-feasibility-stage2.md`). Nothing here is
 validated until it runs through OMOPBridge on Linux **and** equals an independent native-R
 run on the same data.

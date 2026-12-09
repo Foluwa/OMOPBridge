@@ -14,7 +14,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-GIBLEED = Path(os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb"))
+GIBLEED = Path(os.environ.get("OMB_GIBLEED_DUCKDB") or os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb"))
 
 PY_HEAD = textwrap.dedent('''
     import json, sys
@@ -132,6 +132,29 @@ def run(step):
     return results
 
 
+def agree(step, res):
+    """True if both sides succeeded and their results agree: exactly, except model outputs
+    (PatientLevelPrediction), which must agree within 1e-6."""
+    a, b = res.get("omopbridge", {}), res.get("native_r", {})
+    if "error" in a or "error" in b:
+        return False
+    if not step.startswith("plp"):
+        return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+    auc = lambda d: {r["evaluation"]: r["value"] for r in d["auc"]}
+    return (a["population"] == b["population"] and
+            all(abs(auc(a)[k] - auc(b)[k]) <= 1e-6 for k in auc(b)) and
+            abs(a["prediction_sum"] - b["prediction_sum"]) <= 1e-6)
+
+
 if __name__ == "__main__":
-    for step in sys.argv[1:]:
-        print(step, json.dumps(run(step), default=str)[:3000], flush=True)
+    args = [a for a in sys.argv[1:] if a != "--check"]
+    ok = True
+    for step in args:
+        res = run(step)
+        res["agree"] = agree(step, res)
+        ok = ok and res["agree"]
+        print(step, json.dumps(res, default=str)[:3000], flush=True)
+        if os.environ.get("OMB_STAGE2_OUT"):              # full record for CI artifacts
+            Path(os.environ["OMB_STAGE2_OUT"]).mkdir(parents=True, exist_ok=True)
+            (Path(os.environ["OMB_STAGE2_OUT"]) / f"{step}.json").write_text(json.dumps(res, indent=1, default=str))
+    sys.exit(0 if (ok or "--check" not in sys.argv) else 1)

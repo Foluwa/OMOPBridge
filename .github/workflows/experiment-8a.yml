@@ -1,0 +1,149 @@
+# Workstation experiment 8a on a GitHub-hosted Linux runner (docs/feasibility/linux-experiment-8a.md):
+# Java-based OHDSI packages and reticulate through OMOPBridge's embedded R, compared with
+# native R on the same runner, same package versions and same GiBleed copy.
+#
+# MANUAL DISPATCH ONLY. Never triggered by push, pull requests or schedules.
+#
+# Incremental: each stage runs only if the stages it depends on succeeded, so a failed
+# runtime (e.g. the JVM) does not lead to installing or running what depends on it. Every
+# runtime-sensitive check runs in an isolated subprocess with a timeout (stage2.py and
+# `omopbridge doctor --package`, which kills the probe's whole process group). Evidence is
+# uploaded in all cases.
+name: experiment-8a
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-8a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RPY2_CFFI_MODE: ABI
+      EVIDENCE: ${{ github.workspace }}/evidence
+      OMB_STAGE2_OUT: ${{ github.workspace }}/evidence/stage2
+      OMB_GIBLEED_DUCKDB: ${{ github.workspace }}/data/gibleed.duckdb
+      EUNOMIA_DATA_FOLDER: ${{ github.workspace }}/data/eunomia
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true          # Linux binaries from Posit Public Package Manager
+
+      - name: Make libR visible to embedded R (rpy2 ABI mode)
+        run: echo "LD_LIBRARY_PATH=$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install OMOPBridge and the demonstration dependency (scikit-learn)
+        run: |
+          python -m pip install -e ".[test]" scikit-learn
+          echo "RETICULATE_PYTHON=$(which python)" >> "$GITHUB_ENV"
+          mkdir -p "$EVIDENCE"
+
+      # 1. Embedded R starts
+      - id: embedded_r
+        name: "1 · Embedded R startup"
+        run: python -m omopbridge doctor --json | tee "$EVIDENCE/1_doctor.json"
+
+      # 2. rJava and JVM initialisation
+      - id: rjava
+        name: "2 · rJava and JVM initialisation"
+        timeout-minutes: 25
+        run: |
+          sudo -E R CMD javareconf > "$EVIDENCE/2_javareconf.log" 2>&1
+          python - <<'EOF'
+          from omopbridge import Environment
+          env = Environment("feasibility", isolated=False)
+          for p in ("jsonlite", "rJava"):
+              print(p, env.install(p).version)
+          EOF
+          python -m omopbridge doctor --environment feasibility --not-isolated --package rJava \
+            --smoke "rJava::.jinit()" --timeout 300 --json > "$EVIDENCE/2_doctor_rjava.json" || true
+          python validation/feasibility/stage2.py rjava --check
+
+      # 3. SqlRender and DatabaseConnector on GiBleed
+      - id: sql
+        name: "3 · SqlRender and DatabaseConnector"
+        if: steps.rjava.outcome == 'success'
+        timeout-minutes: 30
+        run: |
+          python - <<'EOF'
+          from omopbridge import Environment
+          env = Environment("feasibility", isolated=False)
+          for p in ("duckdb", "SqlRender", "DatabaseConnector", "CDMConnector"):
+              print(p, env.install(p).version)
+          EOF
+          mkdir -p "$EUNOMIA_DATA_FOLDER"
+          LIB=$(python -c 'from omopbridge import Environment; print(Environment("feasibility", isolated=False).library)')
+          Rscript -e ".libPaths(c('$LIB', .libPaths())); f <- CDMConnector::eunomiaDir('GiBleed'); file.copy(f, Sys.getenv('OMB_GIBLEED_DUCKDB'), overwrite = TRUE)"
+          sha256sum "$OMB_GIBLEED_DUCKDB" | tee "$EVIDENCE/3_gibleed.sha256"
+          python validation/feasibility/stage2.py sql --check
+
+      # 4. reticulate attachment and clean shutdown (independent of Java)
+      - id: reticulate
+        name: "4 · reticulate attachment and clean shutdown"
+        if: steps.embedded_r.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          python -c "from omopbridge import Environment; print(Environment('feasibility', isolated=False).install('reticulate').version)"
+          python -m omopbridge doctor --environment feasibility --not-isolated --package reticulate \
+            --smoke "stopifnot(reticulate::py_eval('40 + 2') == 42)" --timeout 300 --json \
+            | tee "$EVIDENCE/4_doctor_reticulate.json"
+
+      # 5. FeatureExtraction on GiBleed
+      - id: featureextraction
+        name: "5 · FeatureExtraction"
+        if: steps.sql.outcome == 'success'
+        timeout-minutes: 40
+        run: |
+          python -c "from omopbridge import Environment; e = Environment('feasibility', isolated=False); [print(p, e.install(p).version) for p in ('ParallelLogger', 'FeatureExtraction')]"
+          python validation/feasibility/stage2.py featureextraction --check
+
+      # 6. PatientLevelPrediction, R model (Cyclops lasso)
+      - id: plp_r
+        name: "6 · PatientLevelPrediction (R model)"
+        if: steps.featureextraction.outcome == 'success'
+        timeout-minutes: 45
+        run: |
+          python -c "from omopbridge import Environment; e = Environment('feasibility', isolated=False); [print(p, e.install(p).version) for p in ('Cyclops', 'PatientLevelPrediction')]"
+          python validation/feasibility/stage2.py plp_r --check
+
+      # 7. PatientLevelPrediction, Python classifier through reticulate
+      - id: plp_python
+        name: "7 · PatientLevelPrediction (Python classifier)"
+        if: steps.plp_r.outcome == 'success' && steps.reticulate.outcome == 'success'
+        timeout-minutes: 30
+        run: python validation/feasibility/stage2.py plp_python --check
+
+      - name: Environment record
+        if: always()
+        run: |
+          {
+            uname -a; R --version | head -1; java -version 2>&1 | head -1
+            python -c "import sys, importlib.metadata as m; print(sys.version); print(', '.join(f'{p} {m.version(p)}' for p in ('rpy2', 'numpy', 'pandas', 'scikit-learn')))"
+            LIB=$(python -c 'from omopbridge import Environment; print(Environment("feasibility", isolated=False).library)')
+            Rscript -e ".libPaths(c('$LIB', .libPaths())); ip <- installed.packages(); p <- intersect(c('rJava','SqlRender','DatabaseConnector','duckdb','FeatureExtraction','PatientLevelPrediction','Cyclops','reticulate','CDMConnector'), rownames(ip)); print(ip[p, 'Version'])"
+            find . -name "hs_err_pid*.log" -not -path "./evidence/*" -exec cp {} "$EVIDENCE/" \; 2>/dev/null || true
+          } > "$EVIDENCE/environment.txt" 2>&1
+          cat "$EVIDENCE/environment.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-8a-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
