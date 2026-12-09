@@ -64,3 +64,20 @@ def test_phenotyper_shiny_diagnostics(tmp_path):
     assert a["equal_to_native"], (a["numbers"], a["native_numbers"])
     # suppression is in the data the app shows, not only an argument
     assert out["raw_counts_1_to_4"] > 0 and out["exported_counts_1_to_4"] == 0
+
+
+def test_cohortdiagnostics_diagnostics_explorer(tmp_path):
+    import os
+    _need("CohortDiagnostics", "CohortGenerator", "DatabaseConnector", "RSQLite")
+    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+    if not os.path.isdir(java):
+        pytest.skip("no JDK (JAVA_HOME) for DatabaseConnector")
+    gibleed = os.environ.get("OMB_GIBLEED_DUCKDB") or os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb")
+    if not os.path.exists(gibleed):
+        pytest.skip("GiBleed DuckDB file not available (OMB_GIBLEED_DUCKDB)")
+    out = _run_isolated("cohortdiagnostics", tmp_path)
+    a = out["app"]
+    assert a["bound_loopback_on_chosen_port"], a["listening"]   # the package's runApp honoured our options
+    assert a["connected"] and a["lists_cohorts"], a
+    assert a["sqlite_counts_shown"], (out["sqlite_cohort_counts"], a["numbers"])
+    assert a["equal_to_native"], (a["numbers"], a["native_numbers"])

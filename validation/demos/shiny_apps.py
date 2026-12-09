@@ -189,6 +189,51 @@ def phenotyper(workdir):
     return out
 
 
+def cohortdiagnostics(workdir, gibleed=None):
+    """CohortDiagnostics: results generated in NATIVE R (cohortdiagnostics_results.R; the JVM
+    cannot start in embedded R on macOS), merged into SQLite, then the package's own
+    launchDiagnosticsExplorer() run through ShinyApp(expression=...)."""
+    import sqlite3
+    from omopbridge import Environment, ShinyApp, import_package
+    env = Environment("feasibility", isolated=False)
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+    src = Path(gibleed or os.environ.get("OMB_GIBLEED_DUCKDB") or Path.home() / ".cache/omopbridge/perf/gibleed.duckdb")
+    db = Path(workdir) / "gibleed.duckdb"
+    shutil.copy(src, db)                                       # never touch the checksummed original
+    gen_env = dict(os.environ, JAVA_HOME=java, R_LIBS=str(env.library))
+    t = time.time()
+    g = subprocess.run(["Rscript", str(ROOT / "validation/demos/cohortdiagnostics_results.R"), str(db), str(Path(workdir) / "out")],
+                       capture_output=True, text=True, timeout=3600, env=gen_env)
+    lines = [l for l in g.stdout.splitlines() if l.startswith("RESULT ")]
+    if g.returncode != 0 or not lines:
+        raise RuntimeError("native diagnostics generation failed: " + (g.stderr or g.stdout)[-2000:])
+    sqlite_path = lines[-1].split(" ", 1)[1].strip()
+    out = {"generation": {"where": "native R (Rscript)", "seconds": round(time.time() - t)}}
+    with sqlite3.connect(sqlite_path) as con:
+        counts = con.execute("SELECT cohort_id, cohort_entries, cohort_subjects FROM cohort_count").fetchall()
+    out["sqlite_cohort_counts"] = counts
+    expr = f"CohortDiagnostics::launchDiagnosticsExplorer(sqliteDbPath = {sqlite_path!r})"
+    actions = [click("Cohort Counts")]
+    with ShinyApp(expression=expr, environment=env, env={"JAVA_HOME": java}, startup_timeout=300) as app:
+        listening = [l for l in app.logs().splitlines() if "Listening on" in l]
+        got = browse(app.url, actions, 12)
+        out["app"] = {"url_port": app.port, "listening": listening,
+                      "bound_loopback_on_chosen_port": listening == [f"Listening on http://127.0.0.1:{app.port}"],
+                      "connected": got["connected"],
+                      "lists_cohorts": "Gastrointestinal hemorrhage" in got["text_before"],
+                      "numbers": numbers(got["text_after"])}
+    os.environ["JAVA_HOME"] = java                            # for the native comparison process
+    native = native_run(expr.replace("CohortDiagnostics::", "CohortDiagnostics::"), [env.library], actions, wait=12)
+    out["app"]["native_numbers"] = numbers(native["text_after"])
+    out["app"]["equal_to_native"] = out["app"]["numbers"] == out["app"]["native_numbers"]
+    shown = set(out["app"]["numbers"])
+    out["app"]["sqlite_counts_shown"] = bool(counts) and all(
+        str(n) in shown for _, e, s in counts for n in (e, s) if n is not None and n >= 5)
+    out["package_versions"] = {"CohortDiagnostics": "see environment", "shiny": import_package("shiny").version}
+    return out
+
+
 if __name__ == "__main__":
     which = sys.argv[1:] or ["omopviewer"]
     with tempfile.TemporaryDirectory() as tmp:
