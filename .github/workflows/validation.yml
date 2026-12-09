@@ -17,6 +17,11 @@ name: validation
 
 on:
   workflow_dispatch:
+    inputs:
+      restore:
+        description: "Also restore the validation lockfile into an empty library (about 45 min)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -86,7 +91,8 @@ jobs:
                                  resources={"metadata": {"path": "examples"}}).execute()
                   status = "ok"
               except Exception as exc:
-                  status = f"error: {type(exc).__name__}: {str(exc)[:300]}"
+                  status = f"error: {type(exc).__name__}"
+                  print(str(exc)[-4000:], flush=True)      # the failing cell and its traceback
                   failed.append(path)
               nbformat.write(nb, path)         # executed copy, scanned below (never committed)
               print(f"{path}: {status} ({time.time() - t:.0f} s)", flush=True)
@@ -111,6 +117,7 @@ jobs:
           path: |
             evidence/
             validation-results/
+            examples/*.ipynb
           retention-days: 14
           if-no-files-found: warn
 
@@ -160,7 +167,8 @@ jobs:
                                  resources={"metadata": {"path": "examples"}}).execute()
                   status = "ok"
               except Exception as exc:
-                  status = f"error: {type(exc).__name__}: {str(exc)[:300]}"
+                  status = f"error: {type(exc).__name__}"
+                  print(str(exc)[-4000:], flush=True)      # the failing cell and its traceback
                   failed.append(path)
               nbformat.write(nb, path)         # executed copy, scanned below (never committed)
               print(f"{path}: {status} ({time.time() - t:.0f} s)", flush=True)
@@ -175,11 +183,13 @@ jobs:
           path: |
             evidence/
             validation-results/
+            examples/*.ipynb
           retention-days: 14
           if-no-files-found: warn
 
   restore-linux:
     name: Clean restoration of the validation lockfile (Linux)
+    if: inputs.restore
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
