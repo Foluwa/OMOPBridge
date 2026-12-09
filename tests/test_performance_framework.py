@@ -70,6 +70,26 @@ def test_peak_memory_is_measured_for_the_real_r_process(tmp_path):
     assert fail["returncode"] == 3
 
 
+def test_peak_memory_excludes_the_parent_and_includes_short_lived_peaks(tmp_path):
+    """The measured peak is the command's own: a large parent (this process) must not
+    inflate a small command (Linux would otherwise inherit the parent's high-water mark
+    across exec), and a peak released before exit must still be counted (kernel high-water
+    mark, not sampling)."""
+    rscript = shutil.which("Rscript")
+    ballast = bytearray(1024 * 2**20)              # the parent now holds 1 GiB
+    ballast[::4096] = b"x" * len(ballast[::4096])  # resident, not just reserved
+    small = perf.run_process([rscript, "--no-init-file", "-e", "invisible(1)"], perf._env(), 120, tmp_path / "a")
+    transient = perf.run_process(
+        [rscript, "--no-init-file", "-e",
+         "x <- rep(1, 1e8); s <- sum(x); rm(x); invisible(gc()); Sys.sleep(0.2); invisible(s)"],
+        perf._env(), 120, tmp_path / "b")
+    del ballast
+    assert small["returncode"] == transient["returncode"] == 0
+    assert small["peak_rss_bytes"] < 400 * 2**20, small        # an empty R session, not the parent's 1 GiB
+    assert transient["peak_rss_bytes"] > 700 * 2**20, transient   # the 800 MB peak, freed before exit
+    assert transient["wall_seconds"] > 0.2
+
+
 def test_performance_configuration_is_strict():
     cfg = load_performance(CONFIG)
     assert cfg["datasets"]["synth_10m"]["enabled"] is False          # optional stress test

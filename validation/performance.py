@@ -114,33 +114,74 @@ def category(metric: str) -> str:
 
 # -- processes --------------------------------------------------------------------------------
 
+# Linux carries the old memory image's high-water mark into a process across execve, and
+# Python's subprocess starts children with vfork, so a child's ru_maxrss would include the
+# *parent's* peak (here, the pytest or runner process). On Linux the measured command is
+# therefore started by a minimal launcher (python -I -S), which collects the command's own
+# rusage with wait4 and reports it: the command inherits at most the launcher's few MB, and
+# ru_maxrss is the kernel's high-water mark (max of that small inherited value and the
+# command's own peak), so short-lived peaks are included and real peaks are never understated.
+_LAUNCHER = r"""
+import json, os, sys, time
+out, cmd = sys.argv[1], sys.argv[2:]
+t0 = time.perf_counter()
+pid = os.posix_spawnp(cmd[0], cmd, os.environ)
+_, status, usage = os.wait4(pid, 0)
+wall = time.perf_counter() - t0
+with open(out, "w") as fh:
+    json.dump({"maxrss_kib": usage.ru_maxrss, "status": status, "wall_seconds": wall}, fh)
+sys.exit(os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else status >> 8)
+"""
+
+
 def run_process(cmd: Sequence[str], env: Dict[str, str], timeout: float, log: Path) -> Dict[str, Any]:
     """Run one fresh process; return wall time, peak RSS (bytes) and exit code.
 
-    Peak RSS comes from ``os.wait4`` (POSIX): the same method for both sides, and it
-    covers the R interpreter that Rscript execs. On native Windows the venv
-    ``python.exe`` and ``Rscript.exe`` are launchers that start the real interpreter as
-    a child, so their peak memory would not be the analysis process: memory is then
-    reported as not measured (use WSL2 for memory results)."""
-    with open(log, "w") as fh:
+    Peak RSS is the kernel's high-water mark (``ru_maxrss`` from ``wait4``) for the measured
+    process itself; it covers the R interpreter that Rscript execs. macOS: measured directly.
+    Linux: through a minimal launcher, because Linux would otherwise attribute the parent's
+    peak to the child (see the comment above ``_LAUNCHER``); the launcher's own footprint
+    (a few MB) is a floor that only matters for commands smaller than it. On native Windows
+    the venv ``python.exe`` and ``Rscript.exe`` are launchers that start the real interpreter
+    as a child, so memory is reported as not measured (use WSL2 for memory results)."""
+    linux = sys.platform.startswith("linux")
+    with open(log, "w") as fh, tempfile.TemporaryDirectory(prefix="omb-peak-") as tmp:
+        report = Path(tmp) / "rusage.json"
+        argv = ([sys.executable, "-I", "-S", "-c", _LAUNCHER, str(report), *cmd] if linux else list(cmd))
         spawn_epoch = time.time()
         t0 = time.perf_counter()
-        proc = subprocess.Popen(list(cmd), stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=str(ROOT))
-        timer = threading.Timer(timeout, proc.kill)
+        proc = subprocess.Popen(argv, stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=str(ROOT),
+                                start_new_session=os.name == "posix")
+        def _kill() -> None:                       # the whole group: launcher and measured process
+            try:
+                os.killpg(proc.pid, 9)
+            except (ProcessLookupError, PermissionError, AttributeError):
+                proc.kill()
+        timer = threading.Timer(timeout, _kill)
         timer.start()
         try:
             if hasattr(os, "wait4"):
                 _, status, usage = os.wait4(proc.pid, 0)
                 proc.returncode = os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") \
                     else (status >> 8)
-                unit = 1 if sys.platform == "darwin" else 1024   # macOS reports bytes, Linux KiB
-                peak = usage.ru_maxrss * unit
+                launcher_wall = None
+                if linux:
+                    try:
+                        rec = json.loads(report.read_text())
+                        peak, launcher_wall = rec["maxrss_kib"] * 1024, rec["wall_seconds"]
+                    except (OSError, ValueError, KeyError):
+                        peak = None                # killed before reporting (timeout)
+                else:
+                    unit = 1 if sys.platform == "darwin" else 1024   # macOS reports bytes
+                    peak = usage.ru_maxrss * unit
             else:
                 proc.wait()
                 peak = None
         finally:
             timer.cancel()
         wall = time.perf_counter() - t0
+        if hasattr(os, "wait4") and linux and launcher_wall is not None:
+            wall = launcher_wall                   # the command itself, without launcher start-up
         exit_epoch = time.time()
     return {"returncode": proc.returncode, "wall_seconds": wall, "peak_rss_bytes": peak,
             "spawn_epoch": spawn_epoch, "exit_epoch": exit_epoch}

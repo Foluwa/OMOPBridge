@@ -46,6 +46,27 @@ unit of replication, so within-process repeats never inflate the sample size.
   method for both sides, and covers the R interpreter that `Rscript` execs. Memory is
   not measured on native Windows, where launcher processes would make the numbers
   wrong.
+- *Peak memory on Linux (amended 2026-12-09).* Linux carries the old memory image's
+  high-water mark into a process across `execve`, and Python's `subprocess` starts children
+  with `vfork`. So `ru_maxrss` from `wait4` in the parent includes the **parent's** peak: an
+  empty `Rscript` started from a 500 MB pytest process reported about 500 MB in CI.
+  - *Method:* on Linux the measured command is started by a minimal launcher
+    (`python -I -S`). The launcher starts the command with `posix_spawn`, collects the
+    command's own `rusage` with `wait4`, and reports `ru_maxrss` and the command's wall time.
+    The command can inherit only the launcher's footprint (about 9 MB).
+  - *Accuracy:* `ru_maxrss` is the kernel's high-water mark, not a sample, so short-lived
+    peaks released before exit are counted. The reported value is the maximum of that small
+    inherited floor and the command's own peak, so real analysis peaks are never
+    understated. A command smaller than about 9 MB would read as the floor.
+  - *Validation:* in a Linux container (Python 3.12, 1 GiB parent), the direct method
+    reported 1,039 MB for an empty child and for a child with a transient 600 MB peak; the
+    launcher reported 9 MB and 608 MB. `tests/test_performance_framework.py` repeats this
+    on every platform with R: a 1 GiB parent, an empty R session (< 400 MB), and an 800 MB
+    peak freed before exit (> 700 MB).
+  - *Platforms:* macOS reports bytes and showed no inheritance in the same tests, so it is
+    measured directly. Peak RSS counts resident memory only (not swapped-out pages or
+    memory-mapped files that were never touched). It is per process: memory used by other
+    processes, e.g. a database server, is not included.
 - *In-process:* phases (`runtime_init`, OMOPBridge only; `load_packages`; `connect`;
   `setup_cohorts`) and steps, timed with `Sys.time()` in R and `time.perf_counter()`
   in Python. The OMOPBridge timings include the Python-to-R call path, which is what
