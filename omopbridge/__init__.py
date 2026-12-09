@@ -13,6 +13,7 @@ from .exceptions import (AmbiguousNameError, ArgumentError, CompatibilityError, 
                          PackageDependencyError, PackageInstallError, PackageLoadError, PackageNotFoundError,
                          PackageVerificationError, PackageVersionError, RExecutionError, RuntimeSelectionError,
                          RuntimeStateError, RuntimeUnavailableError, RWarning, VersionConflictError)
+from .applications import ShinyApp, ShinyAppError
 from .artifacts import OutputDirectory
 from .objects import RObject
 from .package import Package, RFunction
@@ -27,7 +28,7 @@ __all__ = [
     "AmbiguousNameError", "ArgumentError", "CompatibilityError", "CompatibilityWarning",
     "ConversionError", "RestoreResult", "annotate", "compare", "compatibility", "lock", "restore",
     "snapshot", "validate_arguments", "Environment", "ExportNotFoundError",
-    "InstallResult", "IntegerOverflowError", "OutputDirectory", "InvalidHandleError", "OMOPBridgeError", "Package",
+    "InstallResult", "IntegerOverflowError", "OutputDirectory", "ShinyApp", "ShinyAppError", "InvalidHandleError", "OMOPBridgeError", "Package",
     "PackageDependencyError", "PackageInstallError", "PackageLoadError", "PackageNotFoundError",
     "PackageVerificationError", "PackageVersionError", "R",
     "RExecutionError", "RFunction", "RInstallation", "RObject", "RWarning", "Runtime",
