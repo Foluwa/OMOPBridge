@@ -74,7 +74,7 @@ _PLP_R = '''function(db, out, model) {{
     outcomeTable = "cohort", targetId = 1, outcomeIds = 2)
   plpData <- getPlpData(databaseDetails = dd, covariateSettings = {cov}, restrictPlpDataSettings = createRestrictPlpDataSettings())
   set.seed(42)
-  ms <- if (model == "lasso") setLassoLogisticRegression(seed = 42) else
+  ms <- if (model == "lasso") setLassoLogisticRegression(seed = 42, threads = 1) else   # one thread: reproducible CV
     setDecisionTree(seed = 42L, maxDepth = list(5L), minSamplesSplit = list(10), minSamplesLeaf = list(10), maxFeatures = list("sqrt"))
   res <- runPlp(plpData = plpData, outcomeId = 2, analysisId = paste0("gibleed_", model),
     populationSettings = createStudyPopulationSettings(riskWindowStart = 1, riskWindowEnd = 365, requireTimeAtRisk = FALSE),
