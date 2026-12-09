@@ -67,10 +67,13 @@ jobs:
           # Embedded R bypasses the R/Rscript start-up script, which sources etc/ldpaths to put
           # R's lib folder and the JVM's lib/server (libjvm.so) on LD_LIBRARY_PATH. Export the
           # same value for this and the following steps (it must be set before Python starts).
-          LDP=$(R_HOME=$(R RHOME) sh -c '. "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')
-          echo "LD_LIBRARY_PATH=$LDP" >> "$GITHUB_ENV"
-          echo "R etc/ldpaths LD_LIBRARY_PATH: $LDP" | tee "$EVIDENCE/2_ldpaths.txt"
-          export LD_LIBRARY_PATH="$LDP"
+          # Appended, not replaced: ldpaths lists /usr/lib/x86_64-linux-gnu, which holds the
+          # system's libpython; the runner's Python must keep finding its own libpython first.
+          LDP=$(R_HOME=$(R RHOME) sh -c 'LD_LIBRARY_PATH=; . "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')
+          NEW="$LD_LIBRARY_PATH:$LDP"
+          echo "LD_LIBRARY_PATH=$NEW" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH: $NEW" | tee "$EVIDENCE/2_ldpaths.txt"
+          export LD_LIBRARY_PATH="$NEW"
           python - <<'EOF'
           from omopbridge import Environment
           env = Environment("feasibility", isolated=False)

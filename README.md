@@ -48,11 +48,13 @@ same way.
 
 More generally, native `R`/`Rscript` sources R's `etc/ldpaths` at start-up, which also adds
 the JVM's library folder for rJava (after `R CMD javareconf`). Embedded R bypasses that
-script, so on Linux rJava fails with `.onLoad failed` unless the same path is exported
-before Python starts:
+script, so on Linux rJava fails with `.onLoad failed` unless the same path is added before
+Python starts. **Append** it rather than replacing `LD_LIBRARY_PATH`: `ldpaths` lists system
+library folders that may contain a different `libpython`, which would break a Python that
+links its own (seen in CI):
 
 ```bash
-export LD_LIBRARY_PATH="$(R_HOME=$(R RHOME) sh -c '. "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$(R_HOME=$(R RHOME) sh -c 'LD_LIBRARY_PATH=; . "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')"
 ```
 
 `omopbridge doctor` checks Python, rpy2, the R installations it can find, the selected R
