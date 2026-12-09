@@ -487,10 +487,12 @@ class Runtime:
                 raise RuntimeStateError(f"{self.backend.name} already initialised an embedded R in "
                                         "this process; R cannot be selected any more. Use a new process.")
             os.environ["R_HOME"] = r_home
+        ld_before = os.environ.get("LD_LIBRARY_PATH")
         try:
             self.backend.start(interactive=bool(interactive))
         except BackendUnavailableError as exc:
             raise RuntimeUnavailableError(str(exc)) from exc.__cause__
+        _keep_library_path_order(ld_before)
         self.lock = self.backend.lock         # the backend's process-wide re-entrant R lock (see _LOCK)
         self._pending: List[Any] = []         # R handles released later, under the lock
         if hasattr(os, "register_at_fork") and not getattr(Runtime, "_fork_hook", False):
@@ -1120,6 +1122,26 @@ def _load_error(name: str, res: Dict[str, Any], report: Dict[str, Any]):
         system_requirements=sysreq, confirmed_cause=confirmed,
         suspected_causes=suspected + ([f"R parent condition: {cause}"] if cause else []),
         suggestion=suggestion)
+
+
+def _keep_library_path_order(before: Optional[str]) -> None:
+    """Keep the process's original LD_LIBRARY_PATH entries first after R has started.
+
+    Starting embedded R copies R's environment (etc/ldpaths) into os.environ, which can put
+    system folders such as /usr/lib/x86_64-linux-gnu ahead of the running Python's own library
+    folder. This process is unaffected (the dynamic linker read the variable at start-up), but
+    every Python subprocess started afterwards (verify= probes, snapshots, user code) could load
+    the system's libpython instead of its own and lose its site-packages (seen on Ubuntu 24.04).
+    R's additions are kept, after the original entries."""
+    after = os.environ.get("LD_LIBRARY_PATH")
+    if after is None or after == before:
+        return
+    if before is None:                     # it was unset: restore that state exactly
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        return
+    first = [p for p in before.split(os.pathsep) if p]
+    rest = [p for p in after.split(os.pathsep) if p and p not in first]
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(first + rest)
 
 
 def _reissue_warnings(label: str, messages: Sequence[Any], classes: Sequence[Any] = ()) -> None:
