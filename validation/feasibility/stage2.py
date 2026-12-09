@@ -44,13 +44,13 @@ con = dc.connect(details)
 n = dc.renderTranslateQuerySql(con, "SELECT COUNT(*) AS n FROM @cdm_schema.person;", cdm_schema="main")
 ids = dc.querySql(con, "SELECT person_id FROM main.person ORDER BY person_id LIMIT 3")
 dc.disconnect(con)
-out({"pg": str(pg), "sqlserver": str(ss), "con_classes": list(con.classes), "n": n.to_pandas().iloc[0, 0],
+out({"pg": base.as_character(pg), "sqlserver": base.as_character(ss), "con_classes": list(con.classes), "n": n.to_pandas().iloc[0, 0],
      "ids": ids.to_pandas().iloc[:, 0].tolist()})''',
         '''library(SqlRender); library(DatabaseConnector); sql <- "SELECT TOP 5 person_id FROM @schema.person ORDER BY person_id;"
 pg <- translate(render(sql, schema = "cdm"), targetDialect = "postgresql"); ss <- translate(render(sql, schema = "cdm"), targetDialect = "sql server")
 con <- connect(createConnectionDetails(dbms = "duckdb", server = DB))
 n <- renderTranslateQuerySql(con, "SELECT COUNT(*) AS n FROM @cdm_schema.person;", cdm_schema = "main"); ids <- querySql(con, "SELECT person_id FROM main.person ORDER BY person_id LIMIT 3")
-disconnect(con); out(list(pg = as.character(pg), sqlserver = as.character(ss), n = n[1, 1], ids = ids[[1]]))'''),
+cls <- class(con); disconnect(con); out(list(pg = as.character(pg), sqlserver = as.character(ss), con_classes = cls, n = n[1, 1], ids = ids[[1]]))'''),
 }
 
 
@@ -133,6 +133,15 @@ def run(step):
     return results
 
 
+def _norm(x):
+    """jsonlite writes a length-one R vector as a scalar (auto_unbox); Python keeps a list."""
+    if isinstance(x, dict):
+        return {k: _norm(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return _norm(x[0]) if len(x) == 1 else [_norm(v) for v in x]
+    return x
+
+
 def agree(step, res):
     """True if both sides succeeded and their results agree: exactly, except model outputs
     (PatientLevelPrediction), which must agree within 1e-6."""
@@ -140,7 +149,7 @@ def agree(step, res):
     if "error" in a or "error" in b:
         return False
     if not step.startswith("plp"):
-        return a == b          # value equality (42 == 42.0), not serialised text
+        return _norm(a) == _norm(b)   # value equality (42 == 42.0), not serialised text
     auc = lambda d: {r["evaluation"]: r["value"] for r in d["auc"]}
     return (a["population"] == b["population"] and
             all(abs(auc(a)[k] - auc(b)[k]) <= 1e-6 for k in auc(b)) and
