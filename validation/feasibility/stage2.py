@@ -133,6 +133,10 @@ def run(step):
     return results
 
 
+def _as_list(x):
+    return x if isinstance(x, list) else [x]
+
+
 def _norm(x):
     """jsonlite writes a length-one R vector as a scalar (auto_unbox); Python keeps a list."""
     if isinstance(x, dict):
@@ -162,7 +166,11 @@ def agree(step, res):
         return False
     if not step.startswith("plp"):
         return _same(_norm(a), _norm(b))   # value equality (42 == 42.0), not serialised text
-    auc = lambda d: {r["evaluation"]: r["value"] for r in d["auc"]}
+    def auc(d):   # a data frame: column dict (through OMOPBridge) or list of rows (jsonlite)
+        t = d["auc"]
+        if isinstance(t, dict):
+            return dict(zip(_as_list(t["evaluation"]), _as_list(t["value"])))
+        return {r["evaluation"]: r["value"] for r in t}
     return (a["population"] == b["population"] and
             all(abs(auc(a)[k] - auc(b)[k]) <= 1e-6 for k in auc(b)) and
             abs(a["prediction_sum"] - b["prediction_sum"]) <= 1e-6)
@@ -173,7 +181,13 @@ if __name__ == "__main__":
     ok = True
     for step in args:
         res = run(step)
-        res["agree"] = agree(step, res)
+        if os.environ.get("OMB_STAGE2_OUT"):              # keep the evidence even if comparing fails
+            Path(os.environ["OMB_STAGE2_OUT"]).mkdir(parents=True, exist_ok=True)
+            (Path(os.environ["OMB_STAGE2_OUT"]) / f"{step}.json").write_text(json.dumps(res, indent=1, default=str))
+        try:
+            res["agree"] = agree(step, res)
+        except Exception as exc:                          # malformed side: record, never crash
+            res["agree"], res["agree_error"] = False, f"{type(exc).__name__}: {exc}"
         ok = ok and res["agree"]
         print(step, json.dumps(res, default=str)[:3000], flush=True)
         if os.environ.get("OMB_STAGE2_OUT"):              # full record for CI artifacts
