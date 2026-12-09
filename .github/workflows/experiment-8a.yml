@@ -6,6 +6,9 @@
 #
 # Incremental: each stage runs only if the stages it depends on succeeded, so a failed
 # runtime (e.g. the JVM) does not lead to installing or running what depends on it. Every
+# R packages are installed as Linux binaries from Posit Package Manager ($RSPM, set by
+# setup-r); OMOPBridge's installer otherwise uses CRAN sources, which compile for a long time.
+#
 # runtime-sensitive check runs in an isolated subprocess with a timeout (stage2.py and
 # `omopbridge doctor --package`, which kills the probe's whole process group). Evidence is
 # uploaded in all cases.
@@ -75,8 +78,9 @@ jobs:
           echo "LD_LIBRARY_PATH: $NEW" | tee "$EVIDENCE/2_ldpaths.txt"
           export LD_LIBRARY_PATH="$NEW"
           python - <<'EOF'
+          import os
           from omopbridge import Environment
-          env = Environment("feasibility", isolated=False)
+          env = Environment("feasibility", isolated=False, repos=[os.environ["RSPM"]])
           for p in ("jsonlite", "rJava"):
               print(p, env.install(p).version)
           EOF
@@ -91,8 +95,9 @@ jobs:
         timeout-minutes: 30
         run: |
           python - <<'EOF'
+          import os
           from omopbridge import Environment
-          env = Environment("feasibility", isolated=False)
+          env = Environment("feasibility", isolated=False, repos=[os.environ["RSPM"]])
           for p in ("duckdb", "SqlRender", "DatabaseConnector", "CDMConnector"):
               print(p, env.install(p).version)
           EOF
@@ -108,7 +113,7 @@ jobs:
         if: steps.embedded_r.outcome == 'success'
         timeout-minutes: 20
         run: |
-          python -c "from omopbridge import Environment; print(Environment('feasibility', isolated=False).install('reticulate').version)"
+          python -c "import os; from omopbridge import Environment; print(Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]).install('reticulate').version)"
           python -m omopbridge doctor --environment feasibility --not-isolated --package reticulate \
             --smoke "stopifnot(reticulate::py_eval('40 + 2') == 42)" --timeout 300 --json \
             | tee "$EVIDENCE/4_doctor_reticulate.json"
@@ -119,7 +124,7 @@ jobs:
         if: steps.sql.outcome == 'success'
         timeout-minutes: 40
         run: |
-          python -c "from omopbridge import Environment; e = Environment('feasibility', isolated=False); [print(p, e.install(p).version) for p in ('ParallelLogger', 'FeatureExtraction')]"
+          python -c "import os; from omopbridge import Environment; e = Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]); [print(p, e.install(p).version) for p in ('ParallelLogger', 'FeatureExtraction')]"
           python validation/feasibility/stage2.py featureextraction --check
 
       # 6. PatientLevelPrediction, R model (Cyclops lasso)
@@ -128,7 +133,7 @@ jobs:
         if: steps.featureextraction.outcome == 'success'
         timeout-minutes: 45
         run: |
-          python -c "from omopbridge import Environment; e = Environment('feasibility', isolated=False); [print(p, e.install(p).version) for p in ('Cyclops', 'PatientLevelPrediction')]"
+          python -c "import os; from omopbridge import Environment; e = Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]); [print(p, e.install(p).version) for p in ('Cyclops', 'PatientLevelPrediction')]"
           python validation/feasibility/stage2.py plp_r --check
 
       # 7. PatientLevelPrediction, Python classifier through reticulate
