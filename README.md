@@ -13,8 +13,10 @@ for the architecture decisions.
 
 ## Prerequisites and install
 
-- R ≥ 4.x on `PATH` (or `R_HOME` set). Validated with R 4.5.2 on macOS arm64.
-- Python ≥ 3.9 and rpy2 ≥ 3.5. Validated with Python 3.9.6 and rpy2 3.6.9.
+- R ≥ 4.x on `PATH` (or `R_HOME` set). Validated with R 4.5.2 on macOS arm64, and in CI
+  with R 4.6.2 on Ubuntu (x86_64) and macOS (arm64) (`docs/ci-validation.md`).
+- Python ≥ 3.9 and rpy2 ≥ 3.5. Validated with Python 3.9.6 and rpy2 3.6.9 locally; in CI
+  with Python 3.12 (rpy2 3.6.9) and the minimum configuration (Python 3.9, rpy2 3.5.17).
 - Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0) for array and data-frame conversion.
   Tested at the minimum (pandas 2.0.3, NumPy 1.21.6), with pandas 2.3.3, and in CI with
   pandas 3.1.2. pandas 1.x is not supported: dates outside 1677–2262 need pandas 2's
@@ -198,6 +200,15 @@ A pass means the package **loads** (and the smoke test runs) in this environment
 mean every function is safe or scientifically validated. On macOS arm64, for example, rJava
 *loads* in embedded R but `.jinit()` crashes the JVM, and reticulate works but hangs at
 shutdown (`docs/feasibility/analytical-feasibility-stage2.md`).
+
+**Java-based OHDSI packages and reticulate (validated on Linux, 2026-12-09).** On Linux, rJava,
+SqlRender, DatabaseConnector, FeatureExtraction and PatientLevelPrediction's R models work
+through OMOPBridge with results equal to native R on the same machine. This needs the
+`LD_LIBRARY_PATH` setting above. On macOS arm64 the JVM cannot start inside embedded R.
+**reticulate is not supported in embedded R on either platform.** It works during a session
+but the process cannot exit, and PatientLevelPrediction's Python classifiers did not finish
+through it. Run those in native R, or use the Python libraries directly from Python. Details:
+`docs/feasibility/linux-experiment-8a.md`.
 
 **Package reliability: what is and is not covered.**
 - External system requirements (Java, shared libraries, compilers, Python) cannot generally be

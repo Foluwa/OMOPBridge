@@ -545,7 +545,18 @@ Study-level checkpointing, retries, progress tracking and notifications belong t
 |---|---|---|
 | Package reliability | **completed** (`02dad11`, `bbdf3c5`, `4248974`): dependency-aware `import_package`, `verify=` probes, non-interactive default | none for the implemented scope; limitations documented in the README |
 | Phase 6 | **completed** (acceptance: offline suite 473 passed, 0 failed; notebook 06 from a fresh kernel; artefact scan clean) | none on macOS; visual appearance is checked by eye, not pixel-compared across machines |
-| Analytical feasibility | **implementation and currently feasible experiments completed**: stage 1 (forecast, fable, tidymodels, mlr3, Andromeda), the clinical prediction demo, incremental `partial_fit` training (DuckDB, PostgreSQL), sparse `dgCMatrix` ↔ SciPy exchange with no layer needed (`docs/feasibility/analytical-feasibility-completion.md`) | **Linux workstation experiment 8a**: rJava, SqlRender, DatabaseConnector, FeatureExtraction, PatientLevelPrediction (R and Python models) and reticulate shutdown through OMOPBridge. Pack prepared, native references done, **not executed** |
+| Analytical feasibility | **implementation completed; Linux validation done 2026-12-09 (experiment 8a, GitHub Actions)**: stage 1 (forecast, fable, tidymodels, mlr3, Andromeda), the clinical prediction demo, incremental training, sparse exchange; on Linux rJava, SqlRender, DatabaseConnector, FeatureExtraction and PatientLevelPrediction (R model) equal native R through OMOPBridge | **limitations, not pending work:** the JVM in embedded R on macOS arm64; reticulate in embedded R on both platforms (shutdown hang; PLP Python classifiers did not finish). Larger-scale performance remains on the workstation roadmap |
+
+**Independent CI baseline (2026-12-09, `docs/ci-validation.md`).** The repository is public;
+the manual-only workflows run on free standard runners:
+- conversion: Ubuntu, macOS, and minimum pandas 2.0 / NumPy 1.21 / rpy2 3.5 on Python 3.9 →
+  all pass;
+- extended: 435 passed, 0 failed;
+- experiment 8a: as above.
+
+The first runs found and fixed pandas 3, pandas-minimum, NumPy 1.x and Linux peak-memory
+defects. Candidate CI additions (benchmarks, PostgreSQL service containers, notebooks,
+restoration) are listed there for separate approval.
 
 Phase 9 items already delivered are listed in the roadmap above. Of Phase 9, only the
 Linux-dependent items, Arrow (only with measured benefit), and incremental patterns beyond

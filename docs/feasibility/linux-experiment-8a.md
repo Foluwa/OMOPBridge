@@ -1,9 +1,49 @@
 # Workstation experiment 8a: Java-based OHDSI packages and reticulate on Linux
 
-Status: **prepared; executed through `.github/workflows/experiment-8a.yml` (results below once available).** It needs a Linux machine; macOS arm64 cannot run these
-packages inside rpy2-embedded R (see `analytical-feasibility-stage2.md`). Nothing here is
-validated until it runs through OMOPBridge on Linux **and** equals an independent native-R
-run on the same data.
+Status: **executed on Linux (GitHub Actions, 2026-12-09)**, result below. The macOS arm64
+limitations in `analytical-feasibility-stage2.md` still apply on macOS.
+
+## Result (Linux, GitHub-hosted `ubuntu-24.04`, run 10, commit `d2694cd`)
+Run: https://github.com/Foluwa/OMOPBridge/actions/runs/48294956312 (evidence artifact
+`experiment-8a-evidence`: doctor probes, per-step OMOPBridge and native-R records, environment).
+
+**Environment:**
+- R 4.6.2, Temurin 21.0.13.1, Python 3.12.16, rpy2 3.6.9, scikit-learn 1.9.1;
+- rJava 1.0-18, SqlRender 1.20.0, DatabaseConnector 8.0.0, duckdb 2.0.1, FeatureExtraction
+  3.15.0, PatientLevelPrediction 6.7.1, Cyclops 3.7.1, reticulate 1.47.0, CDMConnector
+  2.9.0 (Linux binaries);
+- GiBleed from `CDMConnector::eunomiaDir`. Both sides of a run read identical copies;
+  the file is rebuilt per run, so its SHA-256 differs between runs (recorded each time).
+
+| Stage | Through OMOPBridge vs native R on the same runner |
+|---|---|
+| 1 · Embedded R startup | **pass** |
+| 2 · rJava, JVM initialisation | **pass, equal**: Java 21.0.13.1, amd64, `addExact(2, 40)` = 42; the isolated `.jinit()` probe passes (about 1 s) |
+| 3 · SqlRender, DatabaseConnector | **pass, equal**: identical PostgreSQL and SQL Server translations; 2,694 persons; first ids 1, 2, 3 |
+| 4 · reticulate | **fail: shutdown hang.** It loads and evaluates Python, but the process cannot exit (an exit finalizer does not return). It is the same upstream rpy2/reticulate interaction as on macOS, where plain rpy2 hangs too |
+| 5 · FeatureExtraction | **pass, equal**: 4,844 covariate rows, 1,844 subjects, 54 covariates; checksum equal within jsonlite's 15 digits |
+| 6 · PatientLevelPrediction, R model (Cyclops lasso, `threads = 1`) | **pass, equal**: population 3,151; AUROC test 0.601123772349534, train 0.617175947040369, CV 0.581313832801249; prediction sum 625.122549547117 |
+| 7 · PatientLevelPrediction, Python classifier (scikit-learn tree via reticulate) | **fail.** Native R finishes (AUROC test 0.573784940820952, identical to the macOS reference). Through OMOPBridge, no result within 600 s: training does not complete with reticulate inside rpy2-embedded R. The cause (interpreter lock or thread interaction) is not established |
+
+**Conclusions:**
+- **Supported on Linux:** Java-based OHDSI packages work through OMOPBridge's embedded R,
+  with results equal to native R, once `LD_LIBRARY_PATH` includes R's `etc/ldpaths` value
+  (see the README). This covers rJava, SqlRender, DatabaseConnector, FeatureExtraction and
+  PatientLevelPrediction's R models. The macOS arm64 JVM crash is platform-specific.
+- **Not supported, in embedded R on Linux or macOS:** reticulate-based workflows. These are
+  PatientLevelPrediction's Python classifiers and anything else that drives Python through
+  reticulate. Run them in native R, or call the Python libraries directly from Python
+  (see the clinical prediction demonstration).
+- **Reproducibility note:** with Cyclops' default `threads = -1`, native R's own
+  cross-validation AUROC varied between runs with the same seed (0.581315560346615 vs
+  0.581313832801249). With `threads = 1` it is reproducible, and OMOPBridge equals native R.
+
+**Workflow corrections made while running** (none in OMOPBridge's production code):
+- R's `etc/ldpaths` appended to `LD_LIBRARY_PATH` (replacing it loaded the system's libpython);
+- Linux binaries from Posit Package Manager;
+- comparisons by value, with jsonlite precision and layouts handled;
+- evidence kept when a side hangs;
+- honest gating (`pipefail`, `always() &&`).
 
 ## Why Linux
 - **Java:** on macOS arm64 the JVM crashes while starting inside rpy2-embedded R (SIGBUS in
