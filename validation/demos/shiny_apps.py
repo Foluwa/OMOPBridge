@@ -1,0 +1,150 @@
+"""Phase 8: existing scientific Shiny applications through the one generic ShinyApp mechanism.
+
+For each application: analytical inputs are produced with the original R packages, the
+application is generated or launched by the package's own functions, run with
+``omopbridge.ShinyApp`` in an independent native R process, driven in a headless browser
+(chromote, test infrastructure only), and compared with the same application launched
+directly in native R (``Rscript -e shiny::runApp(...)``) under the same browser actions.
+
+Synthetic data only (GiBleed); exported results are summarised and use the packages' own
+minimum cell count suppression. Usage: python validation/demos/shiny_apps.py [omopviewer ...]
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BROWSER = ROOT / "tests" / "r" / "shiny_browser.R"
+
+
+def click(pattern, selector="a"):
+    """JS: click the last visible element matching selector whose text matches pattern."""
+    return ("Array.from(document.querySelectorAll(%r)).filter(e => e.offsetParent !== null && "
+            "/%s/i.test(e.innerText)).pop().click()" % (selector, pattern))
+
+
+def browse(url, actions=(), wait=8):
+    p = subprocess.run(["Rscript", str(BROWSER), url, " ;; ".join(actions), str(wait)],
+                       capture_output=True, text=True, timeout=600)
+    lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
+    if not lines:
+        raise RuntimeError("browser check failed: " + p.stderr[-1500:])
+    return json.loads(lines[-1][7:])
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def native_run(r_code, libs, actions, wait=8, timeout=240):
+    """The same app started directly with Rscript (no OMOPBridge), driven by the same actions."""
+    port = _free_port()
+    code = (f'.libPaths(c({", ".join(repr(str(l)) for l in libs)}, .libPaths())); '
+            f'options(shiny.port = {port}L, shiny.host = "127.0.0.1", shiny.launch.browser = FALSE); '
+            + r_code)
+    log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
+    proc = subprocess.Popen(["Rscript", "-e", code], stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, start_new_session=True, env=dict(os.environ))
+    try:
+        url = f"http://127.0.0.1:{port}/"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if f"Listening on http://127.0.0.1:{port}" in Path(log.name).read_text(errors="replace"):
+                break
+            if proc.poll() is not None:
+                raise RuntimeError("native app exited: " + Path(log.name).read_text()[-1500:])
+            time.sleep(0.25)
+        return browse(url, actions, wait)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        os.unlink(log.name)
+
+
+def numbers(text):
+    """Numeric tokens of a page text (thousands separators removed) - for comparing results."""
+    return sorted(re.findall(r"\b\d+(?:\.\d+)?\b", (text or "").replace(",", "")))
+
+
+def omopviewer(workdir):
+    """Static (exportStaticApp) and dynamic (launchDynamicApp) OmopViewer apps on GiBleed."""
+    from omopbridge import Environment, ShinyApp, import_package
+    env = Environment("feasibility", isolated=False)
+    env.activate()
+    omock, cdmc, cc, og, ov = (import_package(p) for p in
+                               ("omock", "CDMConnector", "CohortCharacteristics", "omopgenerics", "OmopViewer"))
+    out = {"package_versions": {p: import_package(p).version for p in ("OmopViewer", "shiny", "CohortCharacteristics")}}
+    cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
+    cdm = cdmc.generateConceptCohortSet(cdm, conceptSet={"gi_bleed": 192671, "acetaminophen": 1127433}, name="cohorts")
+    res = og.bind(cc.summariseCohortCount(cdm["cohorts"]), cc.summariseCharacteristics(cdm["cohorts"]))
+    og.cdmDisconnect(cdm)
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    static_dir = Path(workdir) / "static"
+    og.exportSummarisedResult(res, minCellCount=5, path=str(workdir), fileName="results.csv")
+    ov.exportStaticApp(result=res, directory=str(static_dir), open=False)
+    expected = expected_counts(Path(workdir) / "results.csv")
+    actions = [click("CohortCharacteristics"), click("Cohort Count"), click("Update content", "button")]
+    with ShinyApp(static_dir / "shiny", environment=env, startup_timeout=180) as app:
+        got = browse(app.url, actions)
+        out["static"] = {"url_port": app.port, "connected": got["connected"],
+                         "shows_cohorts": all(c in got["text_after"] for c in ("gi_bleed", "acetaminophen")),
+                         "reactive_changed": got["texts"][-1] != got["texts"][0]}
+        out["static"]["numbers"] = numbers(got["text_after"])
+    native = native_run(f"shiny::runApp({str(static_dir / 'shiny')!r})", [env.library], actions)
+    out["static"]["native_numbers"] = numbers(native["text_after"])
+    out["static"]["equal_to_native"] = out["static"]["numbers"] == out["static"]["native_numbers"]
+    shown = set(out["static"]["numbers"])
+    out["static"]["expected_counts_shown"] = bool(expected) and all(
+        v in shown for vals in expected.values() for v in vals.values())
+    out["expected_counts"] = expected
+
+    # Dynamic app: launchDynamicApp() returns a Shiny app object; data reach it the way the app
+    # is designed for - uploading the exported summarised result (results.csv) in its UI.
+    # The upload table is a DT widget, which ignores synthetic clicks on its rows; the row
+    # selection DT would send is set through Shiny's input instead. Everything after it (loading,
+    # panels, tables) is the app's own reactive code.
+    dyn_actions = [f"UPLOAD:input[type=file]:{Path(workdir) / 'results.csv'}",
+                   "Shiny.setInputValue('upload_data_uploaded_rows_selected', [1])",
+                   "document.getElementById('load_data_go').click()",
+                   click("Cohort Count"), click("Update content", "button")]
+    with ShinyApp(expression="OmopViewer::launchDynamicApp()", environment=env, startup_timeout=180) as app:
+        got = browse(app.url, dyn_actions)
+        out["dynamic"] = {"url_port": app.port, "connected": got["connected"],
+                          "upload_processed": "processed correctly" in got["texts"][0],
+                          "shows_cohorts": all(c in got["text_after"] for c in ("gi_bleed", "acetaminophen")),
+                          "numbers": numbers(got["text_after"])}
+    native = native_run("shiny::runApp(OmopViewer::launchDynamicApp())", [env.library], dyn_actions)
+    out["dynamic"]["native_numbers"] = numbers(native["text_after"])
+    out["dynamic"]["equal_to_native"] = out["dynamic"]["numbers"] == out["dynamic"]["native_numbers"]
+    shown = set(out["dynamic"]["numbers"])
+    out["dynamic"]["expected_counts_shown"] = bool(expected) and all(
+        v in shown for vals in expected.values() for v in vals.values())
+    return out
+
+
+def expected_counts(csv_path):
+    """{cohort: {variable: value}} of the cohort-count rows of an exported summarised result."""
+    import csv
+    out = {}
+    with open(csv_path, newline="") as fh:
+        for row in csv.DictReader(fh):
+            if row["variable_name"] in ("Number records", "Number subjects") and row["group_name"] == "cohort_name":
+                out.setdefault(row["group_level"], {})[row["variable_name"]] = row["estimate_value"]
+    return out
+
+
+if __name__ == "__main__":
+    which = sys.argv[1:] or ["omopviewer"]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in which:
+            print(name, json.dumps(globals()[name](Path(tmp) / name), default=str), flush=True)

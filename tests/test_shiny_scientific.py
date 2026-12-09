@@ -1,0 +1,55 @@
+"""Phase 8: existing scientific Shiny applications through the one generic ShinyApp mechanism
+(validation/demos/shiny_apps.py). Each runs in an independent native R process, is driven in a
+headless browser (chromote; test infrastructure only) and compared with the same application
+launched directly in native R. Skipped with a reason when a package or Chrome is missing."""
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import r_missing_packages
+
+pytestmark = [pytest.mark.omop]
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _demo():
+    spec = importlib.util.spec_from_file_location("shiny_apps", ROOT / "validation/demos/shiny_apps.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _need(*packages):
+    missing = r_missing_packages(("shiny", "chromote", "jsonlite") + packages)
+    if missing:
+        pytest.skip(f"R packages not installed: {missing}")
+    chrome = subprocess.run(["Rscript", "-e", "cat(!is.null(tryCatch(chromote::find_chrome(), error = function(e) NULL)))"],
+                            capture_output=True, text=True)
+    if chrome.stdout.strip() != "TRUE":
+        pytest.skip("Chrome not available for the browser checks")
+
+
+def _run_isolated(name, tmp_path):
+    """Each application's validation in a fresh process (it activates an Environment)."""
+    import json, os
+    code = (f"import json, sys; sys.path.insert(0, 'validation/demos'); import shiny_apps as d; "
+            f"print('RESULT ' + json.dumps(d.{name}(sys.argv[1]), default=str))")
+    p = subprocess.run([sys.executable, "-c", code, str(tmp_path / name)], capture_output=True, text=True,
+                       cwd=str(ROOT), env=dict(os.environ), timeout=3000, stdin=subprocess.DEVNULL)
+    lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
+    assert lines, p.stderr[-3000:]
+    return json.loads(lines[-1][7:])
+
+
+def test_omopviewer_static_and_dynamic_apps(tmp_path):
+    _need("OmopViewer", "CohortCharacteristics", "omock", "CDMConnector", "omopgenerics")
+    out = _run_isolated("omopviewer", tmp_path)
+    for mode in ("static", "dynamic"):
+        m = out[mode]
+        assert m["connected"] is True, mode                       # WebSocket, not only HTTP
+        assert m["shows_cohorts"] and m["expected_counts_shown"], (mode, m)   # 479 / 2,580 from the CSV
+        assert m["equal_to_native"], (mode, m["numbers"], m["native_numbers"])
+    assert out["dynamic"]["upload_processed"] and out["static"]["reactive_changed"]
