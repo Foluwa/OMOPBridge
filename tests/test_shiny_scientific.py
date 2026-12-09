@@ -23,7 +23,13 @@ def _demo():
 
 
 def _need(*packages):
-    missing = r_missing_packages(("shiny", "chromote", "jsonlite") + packages)
+    """Skip unless the packages are installed: in the feasibility Environment's library (where
+    the validation installs them; checked by folder, without loading - CohortDiagnostics would
+    need Java just to load) or in R's default libraries."""
+    from omopbridge import Environment
+    lib = Environment("feasibility", isolated=False).library
+    rest = tuple(p for p in ("shiny", "chromote", "jsonlite") + packages if not (lib / p / "DESCRIPTION").exists())
+    missing = r_missing_packages(rest) if rest else []
     if missing:
         pytest.skip(f"R packages not installed: {missing}")
     chrome = subprocess.run(["Rscript", "-e", "cat(!is.null(tryCatch(chromote::find_chrome(), error = function(e) NULL)))"],

@@ -19,7 +19,19 @@ for (i in seq_len(240)) {                                     # up to 60 s: Shin
   if (connected && !busy) break
   Sys.sleep(0.25)
 }
+# Wait until Shiny is idle and the page text is unchanged for 2 s (max 90 s): a fixed sleep
+# alone is too short on a loaded machine.
+settle <- function(limit = 90) {
+  last <- NULL; stable <- 0; t0 <- Sys.time()
+  while (as.numeric(difftime(Sys.time(), t0, units = "secs")) < limit) {
+    busy <- isTRUE(js("document.documentElement.classList.contains('shiny-busy')"))
+    now <- js("document.body.innerText")
+    if (!busy && identical(now, last)) { stable <- stable + 1; if (stable >= 4) return(invisible()) } else stable <- 0
+    last <- now; Sys.sleep(0.5)
+  }
+}
 Sys.sleep(wait)                                              # let initial outputs render
+settle()
 text_before <- js("document.body.innerText")
 text_after <- NULL; texts <- list()
 if (nzchar(action)) for (a in strsplit(action, " ;; ", fixed = TRUE)[[1]]) {
@@ -30,7 +42,7 @@ if (nzchar(action)) for (a in strsplit(action, " ;; ", fixed = TRUE)[[1]]) {
     b$DOM$setFileInputFiles(files = list(parts[3]), nodeId = node)
   } else js(a)
   Sys.sleep(wait)
-  for (i in seq_len(120)) { if (!isTRUE(js("document.documentElement.classList.contains('shiny-busy')"))) break; Sys.sleep(0.25) }
+  settle()
   text_after <- js("document.body.innerText"); texts[[length(texts) + 1L]] <- text_after
 }
 cat("RESULT", jsonlite::toJSON(list(connected = connected, title = js("document.title"),
