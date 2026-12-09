@@ -126,10 +126,22 @@ def run(step):
                 from omopbridge import Environment
                 lib = str(Environment("feasibility", isolated=False).library)
                 cmd = ["Rscript", "-e", f'LIB <- "{lib}"; {R_HEAD}; suppressPackageStartupMessages({{{r_body}}})', db]
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-            lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
-            results[side] = json.loads(lines[-1][7:]) if (p.returncode == 0 and lines) else \
-                {"error": f"exit {p.returncode}: {(p.stderr or p.stdout)[-1500:]}"}
+            limit = float(os.environ.get("OMB_STAGE2_TIMEOUT", "1800"))
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=limit,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+                out, err, code, hung = p.stdout, p.stderr, p.returncode, False
+            except subprocess.TimeoutExpired as exc:   # killed; keep what it printed
+                dec = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else (b or "")
+                out, err, code, hung = dec(exc.stdout), dec(exc.stderr), None, True
+            lines = [l for l in out.splitlines() if l.startswith("RESULT ")]
+            if lines and (code == 0 or hung):
+                results[side] = json.loads(lines[-1][7:])
+                if hung:      # result printed, then the process did not exit (e.g. reticulate)
+                    results.setdefault("shutdown_hang", []).append(side)
+            else:
+                results[side] = {"error": ("timeout after %ss: " % limit if hung else f"exit {code}: ") +
+                                 (err or out)[-1500:]}
     return results
 
 
@@ -185,7 +197,7 @@ if __name__ == "__main__":
             Path(os.environ["OMB_STAGE2_OUT"]).mkdir(parents=True, exist_ok=True)
             (Path(os.environ["OMB_STAGE2_OUT"]) / f"{step}.json").write_text(json.dumps(res, indent=1, default=str))
         try:
-            res["agree"] = agree(step, res)
+            res["agree"] = agree(step, res) and not res.get("shutdown_hang")
         except Exception as exc:                          # malformed side: record, never crash
             res["agree"], res["agree_error"] = False, f"{type(exc).__name__}: {exc}"
         ok = ok and res["agree"]

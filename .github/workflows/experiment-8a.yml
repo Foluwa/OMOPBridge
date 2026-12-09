@@ -91,7 +91,7 @@ jobs:
       # 3. SqlRender and DatabaseConnector on GiBleed
       - id: sql
         name: "3 · SqlRender and DatabaseConnector"
-        if: steps.rjava.outcome == 'success'
+        if: always() && steps.rjava.outcome == 'success'
         timeout-minutes: 30
         run: |
           python - <<'EOF'
@@ -110,9 +110,10 @@ jobs:
       # 4. reticulate attachment and clean shutdown (independent of Java)
       - id: reticulate
         name: "4 · reticulate attachment and clean shutdown"
-        if: steps.embedded_r.outcome == 'success'
+        if: always() && steps.embedded_r.outcome == 'success'
         timeout-minutes: 20
         run: |
+          set -o pipefail          # the probe's failure must not be hidden by tee
           python -c "import os; from omopbridge import Environment; print(Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]).install('reticulate').version)"
           python -m omopbridge doctor --environment feasibility --not-isolated --package reticulate \
             --smoke "stopifnot(reticulate::py_eval('40 + 2') == 42)" --timeout 300 --json \
@@ -121,7 +122,7 @@ jobs:
       # 5. FeatureExtraction on GiBleed
       - id: featureextraction
         name: "5 · FeatureExtraction"
-        if: steps.sql.outcome == 'success'
+        if: always() && steps.sql.outcome == 'success'
         timeout-minutes: 40
         run: |
           python -c "import os; from omopbridge import Environment; e = Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]); [print(p, e.install(p).version) for p in ('ParallelLogger', 'FeatureExtraction')]"
@@ -130,7 +131,7 @@ jobs:
       # 6. PatientLevelPrediction, R model (Cyclops lasso)
       - id: plp_r
         name: "6 · PatientLevelPrediction (R model)"
-        if: steps.featureextraction.outcome == 'success'
+        if: always() && steps.featureextraction.outcome == 'success'
         timeout-minutes: 45
         run: |
           python -c "import os; from omopbridge import Environment; e = Environment('feasibility', isolated=False, repos=[os.environ['RSPM']]); [print(p, e.install(p).version) for p in ('Cyclops', 'PatientLevelPrediction')]"
@@ -139,8 +140,13 @@ jobs:
       # 7. PatientLevelPrediction, Python classifier through reticulate
       - id: plp_python
         name: "7 · PatientLevelPrediction (Python classifier)"
-        if: steps.plp_r.outcome == 'success' && steps.reticulate.outcome == 'success'
+        # Runs even if stage 4 failed: a known reticulate shutdown hang must not hide whether the
+        # Python classifier's results agree. A side that prints its result and then cannot exit
+        # is killed after OMB_STAGE2_TIMEOUT; its result is compared and the hang recorded.
+        if: always() && steps.plp_r.outcome == 'success' && steps.reticulate.outcome != 'skipped'
         timeout-minutes: 30
+        env:
+          OMB_STAGE2_TIMEOUT: "600"
         run: python validation/feasibility/stage2.py plp_python --check
 
       - name: Environment record
