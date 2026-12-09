@@ -143,6 +143,52 @@ def expected_counts(csv_path):
     return out
 
 
+def phenotyper(workdir):
+    """PhenotypeR diagnostics -> shinyDiagnostics(open = FALSE, minCellCount = 5) app directory."""
+    import csv
+    from omopbridge import Environment, ShinyApp, import_package
+    env = Environment("feasibility", isolated=False)
+    env.activate()
+    omock, cdmc, og, ph = (import_package(p) for p in ("omock", "CDMConnector", "omopgenerics", "PhenotypeR"))
+    out = {"package_versions": {p: import_package(p).version for p in ("PhenotypeR", "shiny")}}
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
+    cdm = cdmc.generateConceptCohortSet(cdm, conceptSet={"gi_bleed": 192671, "acetaminophen": 1127433}, name="phen")
+    res = ph.phenotypeDiagnostics(cdm["phen"])
+    df = res.to_pandas()
+    is_count = (df["estimate_name"] == "count") & df["estimate_value"].str.fullmatch(r"\d+")
+    out["raw_counts_1_to_4"] = int(df.loc[is_count, "estimate_value"].astype(int).between(1, 4).sum())
+    settings = og.settings(res).to_pandas()
+    count_ids = set(settings.loc[settings["result_type"] == "summarise_cohort_count", "result_id"].astype(int))
+    expected = {r.group_level: r.estimate_value for r in df[(df["variable_name"] == "Number subjects")
+                & (df["group_name"] == "cohort_name") & is_count
+                & df["result_id"].astype(int).isin(count_ids)].itertuples()}
+    ph.shinyDiagnostics(result=res, directory=str(workdir), minCellCount=5, open=False)
+    og.cdmDisconnect(cdm)
+    app_dir = Path(workdir) / "PhenotypeRShiny"
+    left = 0
+    for f in app_dir.glob("data/raw/*.csv"):                 # what the app will display
+        for r in csv.DictReader(open(f, newline="")):
+            v = r.get("estimate_value", "")
+            left += r.get("estimate_name") == "count" and v.isdigit() and 1 <= int(v) <= 4
+    out["exported_counts_1_to_4"] = left
+    actions = [click("Cohort diagnostics"), click("Cohort count"), click("^\\s*Update\\s*$", "button")]
+    with ShinyApp(app_dir, environment=env, startup_timeout=300) as app:
+        got = browse(app.url, actions, 10)
+        tabs = ("Database diagnostics", "Codelist diagnostics", "Cohort diagnostics", "Population diagnostics")
+        out["app"] = {"url_port": app.port, "connected": got["connected"],
+                      "tabs": all(t in got["text_before"] for t in tabs),
+                      "shows_cohorts": all(c in got["text_after"] for c in ("gi_bleed", "acetaminophen")),
+                      "numbers": numbers(got["text_after"])}
+    native = native_run(f"shiny::runApp({str(app_dir)!r})", [env.library], actions, wait=10)
+    out["app"]["native_numbers"] = numbers(native["text_after"])
+    out["app"]["equal_to_native"] = out["app"]["numbers"] == out["app"]["native_numbers"]
+    out["expected_subjects"] = expected
+    out["app"]["expected_subjects_shown"] = bool(expected) and all(
+        str(int(v)) in out["app"]["numbers"] for v in expected.values())
+    return out
+
+
 if __name__ == "__main__":
     which = sys.argv[1:] or ["omopviewer"]
     with tempfile.TemporaryDirectory() as tmp:

@@ -53,3 +53,14 @@ def test_omopviewer_static_and_dynamic_apps(tmp_path):
         assert m["shows_cohorts"] and m["expected_counts_shown"], (mode, m)   # 479 / 2,580 from the CSV
         assert m["equal_to_native"], (mode, m["numbers"], m["native_numbers"])
     assert out["dynamic"]["upload_processed"] and out["static"]["reactive_changed"]
+
+
+def test_phenotyper_shiny_diagnostics(tmp_path):
+    _need("PhenotypeR", "omock", "CDMConnector", "omopgenerics")
+    out = _run_isolated("phenotyper", tmp_path)
+    a = out["app"]
+    assert a["connected"] and a["tabs"] and a["shows_cohorts"], a
+    assert a["expected_subjects_shown"], (out["expected_subjects"], a["numbers"])
+    assert a["equal_to_native"], (a["numbers"], a["native_numbers"])
+    # suppression is in the data the app shows, not only an argument
+    assert out["raw_counts_1_to_4"] > 0 and out["exported_counts_1_to_4"] == 0
