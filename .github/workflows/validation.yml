@@ -1,0 +1,229 @@
+# Independent scientific validation on standard GitHub-hosted runners. MANUAL DISPATCH ONLY.
+#
+# One job per platform runs the shared setup once (.github/actions/omop-setup: R, Python, the
+# OMOP R stack cached by OS, architecture, R version and .github/r-packages.txt, GiBleed), then
+# independent stages; each stage reports its own outcome:
+#   suite      the full offline test suite with the OMOP stack present: the 11 scientific
+#              benchmarks (native R vs OMOPBridge, independent processes), OMOP workflow
+#              tests, clinical prediction demo; on Linux also the PostgreSQL integration tests
+#              against a disposable PostgreSQL 17 service container
+#   notebooks  examples 01-10 from fresh kernels (non-interactive R), then the artefact scan
+#   demos      sparse-matrix and incremental-learning demonstrations (Linux)
+# restore-linux restores the validation lockfile into an empty library (exact versions).
+#
+# Timings on shared runners are NOT performance evidence (formal performance stays on dedicated
+# hardware). Evidence is uploaded as artifacts for 14 days.
+name: validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RPY2_CFFI_MODE: ABI
+  DUCKDB_R_HOME: ${{ github.workspace }}/.duckdb-home
+  OMOP_DATA_FOLDER: ${{ github.workspace }}/omop-data
+  OMOPBRIDGE_OMOP_DATA: ${{ github.workspace }}/omop-data
+  OMOPBRIDGE_VALIDATION_DIR: ${{ github.workspace }}/validation-results
+
+jobs:
+  omop-linux:
+    name: OMOP validation · ubuntu-24.04 (with PostgreSQL 17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    services:
+      postgres:
+        image: postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: omb
+          POSTGRES_PASSWORD: omb-ci-disposable      # disposable container, reachable only on this runner
+          POSTGRES_DB: omb
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U omb" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      OMOPBRIDGE_POSTGRES_URL: postgresql://omb:omb-ci-disposable@localhost:5432/omb
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: ./.github/actions/omop-setup
+
+      - id: feasibility
+        name: Feasibility Environment for the clinical prediction demo (parsnip, yardstick, mlr3)
+        if: steps.setup.outcome == 'success'
+        timeout-minutes: 30
+        run: |
+          python - <<'EOF'
+          import os
+          from omopbridge import Environment
+          repos = [os.environ["RSPM"]] if os.environ.get("RSPM") else []
+          env = Environment("feasibility", isolated=False, repos=repos)
+          for p in ("parsnip", "yardstick", "mlr3", "mlr3learners"):
+              print(p, env.install(p).version)
+          EOF
+
+      - id: suite
+        name: "Suite · benchmarks, OMOP workflows, clinical prediction demo, PostgreSQL integration"
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 60
+        run: python -m pytest tests -rs --durations=30 --junitxml=evidence/junit-suite.xml
+
+      - id: notebooks
+        name: Notebooks 01-10 (fresh kernels, non-interactive R) and artefact scan
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 40
+        run: |
+          python - <<'EOF'
+          import glob, sys, time, nbformat
+          from nbclient import NotebookClient
+          failed = []
+          for path in sorted(glob.glob("examples/[01]*.ipynb")):
+              nb = nbformat.read(path, as_version=4)
+              t = time.time()
+              try:
+                  NotebookClient(nb, timeout=1200, kernel_name="python3",
+                                 resources={"metadata": {"path": "examples"}}).execute()
+                  status = "ok"
+              except Exception as exc:
+                  status = f"error: {type(exc).__name__}: {str(exc)[:300]}"
+                  failed.append(path)
+              nbformat.write(nb, path)         # executed copy, scanned below (never committed)
+              print(f"{path}: {status} ({time.time() - t:.0f} s)", flush=True)
+          sys.exit(1 if failed else 0)
+          EOF
+          python -m pytest tests/test_reproducibility.py -rs --junitxml=evidence/junit-notebook-scan.xml
+
+      - id: demos
+        name: Demonstrations · sparse matrices, incremental learning (DuckDB and PostgreSQL)
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 30
+        run: |
+          python validation/demos/sparse_roundtrip.py | tee evidence/sparse_roundtrip.json
+          for b in duckdb postgres; do
+            python validation/demos/incremental_learning.py "$b" 1 | tee "evidence/incremental_${b}_k1.json"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-ubuntu
+          path: |
+            evidence/
+            validation-results/
+          retention-days: 14
+          if-no-files-found: warn
+
+  omop-macos:
+    name: OMOP validation · macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: ./.github/actions/omop-setup
+
+      - id: feasibility
+        name: Feasibility Environment for the clinical prediction demo (parsnip, yardstick, mlr3)
+        if: steps.setup.outcome == 'success'
+        timeout-minutes: 30
+        run: |
+          python - <<'EOF'
+          import os
+          from omopbridge import Environment
+          repos = [os.environ["RSPM"]] if os.environ.get("RSPM") else []
+          env = Environment("feasibility", isolated=False, repos=repos)
+          for p in ("parsnip", "yardstick", "mlr3", "mlr3learners"):
+              print(p, env.install(p).version)
+          EOF
+
+      - id: suite
+        name: "Suite · benchmarks, OMOP workflows, clinical prediction demo"
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 60
+        run: python -m pytest tests -rs --durations=30 --junitxml=evidence/junit-suite.xml
+
+      - id: notebooks
+        name: Notebooks 01-10 (fresh kernels, non-interactive R) and artefact scan
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 40
+        run: |
+          python - <<'EOF'
+          import glob, sys, time, nbformat
+          from nbclient import NotebookClient
+          failed = []
+          for path in sorted(glob.glob("examples/[01]*.ipynb")):
+              nb = nbformat.read(path, as_version=4)
+              t = time.time()
+              try:
+                  NotebookClient(nb, timeout=1200, kernel_name="python3",
+                                 resources={"metadata": {"path": "examples"}}).execute()
+                  status = "ok"
+              except Exception as exc:
+                  status = f"error: {type(exc).__name__}: {str(exc)[:300]}"
+                  failed.append(path)
+              nbformat.write(nb, path)         # executed copy, scanned below (never committed)
+              print(f"{path}: {status} ({time.time() - t:.0f} s)", flush=True)
+          sys.exit(1 if failed else 0)
+          EOF
+          python -m pytest tests/test_reproducibility.py -rs --junitxml=evidence/junit-notebook-scan.xml
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-macos
+          path: |
+            evidence/
+            validation-results/
+          retention-days: 14
+          if-no-files-found: warn
+
+  restore-linux:
+    name: Clean restoration of the validation lockfile (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RPY2_CFFI_MODE: ABI
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5.2"         # the lockfile's R version
+          use-public-rspm: true
+      - run: echo "LD_LIBRARY_PATH=$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install -e ".[test]"
+          Rscript -e 'install.packages(c("renv", "remotes"))'
+      - id: restore
+        name: Restore into an empty library and verify exact versions
+        run: |
+          mkdir -p evidence
+          python - <<'EOF' 2>&1 | tee evidence/restore.txt
+          import json, os, sys
+          from omopbridge import Environment, restore
+          env = Environment(path=os.path.join(os.environ["RUNNER_TEMP"], "restored"), isolated=True)
+          try:
+              # duckdb is the lock's one package of unverified origin (a candidate GitHub commit);
+              # it is restored only because allow_unverified=True, and reported as such.
+              res = restore("validation/validation.lock.json", env, allow_unverified=True,
+                            repos={"CRAN": os.environ["RSPM"]})
+              out = {"status": "restored", "packages": len(res.packages),
+                     "verification": res.verified}
+          except Exception as exc:
+              out = {"status": "failed", "error": f"{type(exc).__name__}: {str(exc)[:4000]}"}
+          json.dump(out, open("evidence/restore.json", "w"), indent=1)
+          print(json.dumps(out, indent=1)[:6000])
+          sys.exit(0 if out["status"] == "restored" else 1)
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restore-linux
+          path: evidence/
+          retention-days: 14
