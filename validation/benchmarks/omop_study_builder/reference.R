@@ -14,6 +14,7 @@ suppressWarnings({
                                                       studyDescription = p$description))
   omb_record("init_return", ret)
   omb_record("init_manifest", manifest(d))
+  options(cli.width = 1000)   # no wrapping: the two sides' temporary paths differ in length
   review <- utils::capture.output(OmopStudyBuilder::reviewStudy(file.path(d, p$review_dir)), type = "message")
   omb_record("review_messages", gsub(d, "<study>", review, fixed = TRUE))
 })

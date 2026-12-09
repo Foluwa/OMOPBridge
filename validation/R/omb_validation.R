@@ -22,7 +22,9 @@ omb_encode <- function(x) {
   if (inherits(x, "integer64")) {
     v <- as.character(x); v[is.na(x)] <- NA_character_; return(v)
   }
-  if (inherits(x, "Date")) return(format(x, "%Y-%m-%d"))
+  # explicit zero padding: format(x, "%Y") does not pad years < 1000 on Linux (glibc)
+  if (inherits(x, "Date")) return(ifelse(is.na(x), NA_character_,
+    sprintf("%04d-%s", as.integer(format(x, "%Y")), format(x, "%m-%d"))))
   if (inherits(x, "POSIXct")) return(omb_encode(unclass(as.numeric(x))))
   if (is.factor(x)) return(as.character(x))
   if (is.double(x)) {

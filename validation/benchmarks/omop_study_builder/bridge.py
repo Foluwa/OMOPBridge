@@ -21,6 +21,7 @@ files = sorted(os.path.relpath(os.path.join(root, f), d) for root, _, fs in os.w
 rec.record("init_manifest", base.data_frame(
     path=files, size=[float(os.path.getsize(os.path.join(d, f))) for f in files],
     md5=[hashlib.md5(open(os.path.join(d, f), "rb").read()).hexdigest() for f in files]))
+r.eval("options(cli.width = 1000)")   # no wrapping: the two sides' temporary paths differ in length
 review = utils.capture_output(r.expr("OmopStudyBuilder::reviewStudy(%s)" % base.deparse(os.path.join(d, p["review_dir"]))),
                               type="message")
 rec.record("review_messages", base.gsub.invoke([d, "<study>", review], {"fixed": True}, convert="preserve"))
