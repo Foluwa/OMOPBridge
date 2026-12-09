@@ -142,6 +142,18 @@ def _norm(x):
     return x
 
 
+def _same(x, y):
+    """Equal values. Non-integral floats may differ in the last digits only because jsonlite
+    (native R side) writes 15 significant digits and Python 17: relative 1e-12."""
+    if isinstance(x, dict) and isinstance(y, dict):
+        return x.keys() == y.keys() and all(_same(x[k], y[k]) for k in x)
+    if isinstance(x, list) and isinstance(y, list):
+        return len(x) == len(y) and all(_same(a, b) for a, b in zip(x, y))
+    if isinstance(x, (int, float)) and isinstance(y, (int, float)) and not isinstance(x, bool):
+        return x == y or abs(x - y) <= 1e-12 * max(abs(x), abs(y))
+    return x == y
+
+
 def agree(step, res):
     """True if both sides succeeded and their results agree: exactly, except model outputs
     (PatientLevelPrediction), which must agree within 1e-6."""
@@ -149,7 +161,7 @@ def agree(step, res):
     if "error" in a or "error" in b:
         return False
     if not step.startswith("plp"):
-        return _norm(a) == _norm(b)   # value equality (42 == 42.0), not serialised text
+        return _same(_norm(a), _norm(b))   # value equality (42 == 42.0), not serialised text
     auc = lambda d: {r["evaluation"]: r["value"] for r in d["auc"]}
     return (a["population"] == b["population"] and
             all(abs(auc(a)[k] - auc(b)[k]) <= 1e-6 for k in auc(b)) and
