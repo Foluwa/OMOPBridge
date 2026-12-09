@@ -21,6 +21,14 @@ _NA_REAL_BITS = 0x7FF00000000007A2
 FORK_NO_RELEASE = "_omopbridge_no_release_in_forked_child"
 
 
+def _exact_format(a: Any, dtype: Any) -> Any:
+    """The buffer with exactly ``dtype``'s format code. NumPy 1.x treats equal-sized types as
+    equivalent (e.g. ``longdouble`` on arm64 macOS and Windows, format "g"), so
+    ``ascontiguousarray(..., dtype=float64)`` can return them unchanged; rpy2 checks the
+    format code. Same itemsize, so the view reinterprets nothing."""
+    return a if a.dtype.char == dtype().dtype.char else a.view(dtype)
+
+
 class Rpy2Backend:
     """R through rpy2 (ABI or API mode). The default and only production backend."""
 
@@ -156,14 +164,14 @@ class Rpy2Backend:
         (NA_integer_/NA_logical_ = INT_MIN; NA_real_ = the R NA bit pattern, not NaN)."""
         import numpy as np
         if kind in ("logical", "integer"):
-            a = np.ascontiguousarray(array, dtype=np.int32)
+            a = _exact_format(np.ascontiguousarray(array, dtype=np.int32), np.int32)
             if na is not None and na.any():
                 a = a.copy()
                 a[na] = _NA_INTEGER
             cls = self.ri.BoolSexpVector if kind == "logical" else self.ri.IntSexpVector
             return cls.from_memoryview(memoryview(a))
         if kind == "double":
-            a = np.ascontiguousarray(array, dtype=np.float64)
+            a = _exact_format(np.ascontiguousarray(array, dtype=np.float64), np.float64)
             if na is not None and na.any():
                 a = a.copy()
                 a.view(np.int64)[na] = _NA_REAL_BITS

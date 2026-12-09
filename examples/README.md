@@ -11,7 +11,7 @@ Python.
 |---|---|---|
 | Python | ≥ 3.9 (`pyproject.toml`) | 3.9.6 |
 | rpy2 | ≥ 3.5 (`pyproject.toml`) | 3.6.9 |
-| pandas / NumPy (optional extra) | ≥ 1.3 / ≥ 1.20 | pandas 2.3.3 |
+| pandas / NumPy (optional extra) | ≥ 2.0 / ≥ 1.21 | pandas 2.0.3 + NumPy 1.21.6 (minimum, locally and in CI), 2.3.3, and 3.1.2 (CI) |
 | R | 4.x, same architecture as Python (`omopbridge doctor` checks this) | 4.5.2 |
 | Platform | any platform rpy2 supports | macOS arm64 |
 | R packages | listed in each notebook's *Prerequisites* cell; never installed automatically | versions in the [validation report](validation-report.qmd) |

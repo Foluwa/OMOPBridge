@@ -15,8 +15,10 @@ for the architecture decisions.
 
 - R ≥ 4.x on `PATH` (or `R_HOME` set). Validated with R 4.5.2 on macOS arm64.
 - Python ≥ 3.9 and rpy2 ≥ 3.5. Validated with Python 3.9.6 and rpy2 3.6.9.
-- Optional: `numpy` and `pandas` for array and data-frame conversion. `bit64` (R)
-  for arithmetic on integer64 values.
+- Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0) for array and data-frame conversion.
+  Tested at the minimum (pandas 2.0.3, NumPy 1.21.6), with pandas 2.3.3, and in CI with
+  pandas 3.1.2. pandas 1.x is not supported: dates outside 1677–2262 need pandas 2's
+  non-nanosecond resolution. `bit64` (R) for arithmetic on integer64 values.
 - Optional R tooling for installation: `remotes` (specific versions, GitHub/GitLab,
   dependency resolution for local sources), `pak` (alternative backend), `BiocManager`
   (Bioconductor). None of them is required for already-installed packages.
