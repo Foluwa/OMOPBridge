@@ -85,6 +85,7 @@ omock
 omopgenerics
 openssl
 pak
+patchwork
 pillar
 pkgconfig
 plotly
