@@ -234,6 +234,61 @@ def cohortdiagnostics(workdir, gibleed=None):
     return out
 
 
+def simultaneous(workdir):
+    """OmopViewer, PhenotypeR and CohortDiagnostics running at the same time in one session."""
+    from omopbridge import Environment, ShinyApp, import_package
+    env = Environment("feasibility", isolated=False)
+    env.activate()
+    work = Path(workdir)
+    work.mkdir(parents=True, exist_ok=True)
+    omock, cdmc, cc, og, ov, ph = (import_package(p) for p in ("omock", "CDMConnector", "CohortCharacteristics",
+                                                                 "omopgenerics", "OmopViewer", "PhenotypeR"))
+    cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
+    cdm = cdmc.generateConceptCohortSet(cdm, conceptSet={"gi_bleed": 192671, "acetaminophen": 1127433}, name="cohorts")
+    ov.exportStaticApp(result=og.bind(cc.summariseCohortCount(cdm["cohorts"]), cc.summariseCharacteristics(cdm["cohorts"])),
+                       directory=str(work / "omopviewer"), open=False)
+    ph.shinyDiagnostics(result=ph.phenotypeDiagnostics(cdm["cohorts"]), directory=str(work / "phenotyper"),
+                        minCellCount=5, open=False)
+    og.cdmDisconnect(cdm)
+    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+    db = work / "gibleed.duckdb"
+    shutil.copy(Path(os.environ.get("OMB_GIBLEED_DUCKDB") or Path.home() / ".cache/omopbridge/perf/gibleed.duckdb"), db)
+    g = subprocess.run(["Rscript", str(ROOT / "validation/demos/cohortdiagnostics_results.R"), str(db), str(work / "cd")],
+                       capture_output=True, text=True, timeout=3600, env=dict(os.environ, JAVA_HOME=java, R_LIBS=str(env.library)))
+    sqlite_path = [l for l in g.stdout.splitlines() if l.startswith("RESULT ")][-1].split(" ", 1)[1].strip()
+
+    apps = {
+        "omopviewer": ShinyApp(work / "omopviewer" / "shiny", environment=env, startup_timeout=300),
+        "phenotyper": ShinyApp(work / "phenotyper" / "PhenotypeRShiny", environment=env, startup_timeout=300),
+        "cohortdiagnostics": ShinyApp(expression=f"CohortDiagnostics::launchDiagnosticsExplorer(sqliteDbPath = {sqlite_path!r})",
+                                      environment=env, env={"JAVA_HOME": java}, startup_timeout=300),
+    }
+    marker = {"omopviewer": "CohortCharacteristics", "phenotyper": "Cohort diagnostics",
+              "cohortdiagnostics": "Gastrointestinal hemorrhage"}
+    out = {}
+    try:
+        for a in apps.values():
+            a.start()
+        out["ports"] = {k: a.port for k, a in apps.items()}
+        out["pids"] = {k: a._proc.pid for k, a in apps.items()}
+        out["distinct_ports"] = len(set(out["ports"].values())) == 3
+        out["distinct_processes"] = len(set(out["pids"].values())) == 3
+        out["running"] = sorted(k for k, a in apps.items() if a in ShinyApp.running())
+        out["browser"] = {}
+        for k, a in apps.items():
+            got = browse(a.url, (), 6)
+            out["browser"][k] = {"connected": got["connected"], "content": marker[k] in got["text_before"]}
+        out["separate_logs"] = all(f":{a.port}" in a.logs() and all(f":{b.port}" not in a.logs()
+                                   for b in apps.values() if b is not a) for a in apps.values())
+        apps["phenotyper"].stop()                              # one stops; the others carry on
+        out["after_stopping_one"] = {k: {"running": a.is_running(), "connected": browse(a.url, (), 4)["connected"]}
+                                     for k, a in apps.items() if k != "phenotyper"}
+    finally:
+        cleanup = {k: a.stop() for k, a in apps.items()}
+    out["cleanup_ok"] = all(cleanup.values()) and not ShinyApp.running()
+    return out
+
+
 if __name__ == "__main__":
     which = sys.argv[1:] or ["omopviewer"]
     with tempfile.TemporaryDirectory() as tmp:

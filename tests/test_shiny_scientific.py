@@ -87,3 +87,18 @@ def test_cohortdiagnostics_diagnostics_explorer(tmp_path):
     assert a["connected"] and a["lists_cohorts"], a
     assert a["sqlite_counts_shown"], (out["sqlite_cohort_counts"], a["numbers"])
     assert a["equal_to_native"], (a["numbers"], a["native_numbers"])
+
+
+def test_three_scientific_apps_run_simultaneously(tmp_path):
+    import os
+    _need("OmopViewer", "PhenotypeR", "CohortDiagnostics", "CohortGenerator", "CohortCharacteristics")
+    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+    gibleed = os.environ.get("OMB_GIBLEED_DUCKDB") or os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb")
+    if not (os.path.isdir(java) and os.path.exists(gibleed)):
+        pytest.skip("JDK or GiBleed DuckDB file not available")
+    out = _run_isolated("simultaneous", tmp_path)
+    assert out["distinct_ports"] and out["distinct_processes"] and len(out["running"]) == 3
+    assert all(b["connected"] and b["content"] for b in out["browser"].values()), out["browser"]
+    assert out["separate_logs"]
+    assert all(v["running"] and v["connected"] for v in out["after_stopping_one"].values())
+    assert out["cleanup_ok"]
