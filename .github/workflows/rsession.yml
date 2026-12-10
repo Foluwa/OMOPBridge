@@ -1,0 +1,131 @@
+# Phase 10 acceptance of RSession on Linux (ADR 0014). MANUAL DISPATCH ONLY.
+#
+# Reuses the shared OMOP setup (.github/actions/omop-setup), the disposable PostgreSQL 17 service
+# and the Java/feasibility-Environment steps of validation.yml and experiment-8a.yml. Stages
+# report their own outcomes:
+#   suite       the full offline test suite: RSession tests (startup, ownership, conversion
+#               contract through a session, stop/timeout/protocol faults, Ctrl-C, parent death,
+#               logs, DuckDB, PostgreSQL rollback) and the existing embedded tests (regression;
+#               CohortDiagnostics app tests skip here and run in validation.yml)
+#   java        Java-based OHDSI analysis (SqlRender, DatabaseConnector, FeatureExtraction on
+#               GiBleed) executed in an RSession and compared with native R (stage2.py --rsession)
+#   scientific  four OMOP benchmarks with OMOPBridge executing in an RSession, against native R
+#   notebook    examples/12 from a fresh kernel
+# Timings on shared runners are NOT performance evidence. Evidence is kept for 14 days.
+name: rsession
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash          # adds pipefail: a failing command piped to tee fails its step
+
+env:
+  RPY2_CFFI_MODE: ABI
+  DUCKDB_R_HOME: ${{ github.workspace }}/.duckdb-home
+  OMOP_DATA_FOLDER: ${{ github.workspace }}/omop-data
+  OMOPBRIDGE_OMOP_DATA: ${{ github.workspace }}/omop-data
+  OMOPBRIDGE_VALIDATION_DIR: ${{ github.workspace }}/validation-results
+  OMB_GIBLEED_DUCKDB: ${{ github.workspace }}/omop-data/gibleed.duckdb
+  EUNOMIA_DATA_FOLDER: ${{ github.workspace }}/omop-data/eunomia
+
+jobs:
+  rsession-linux:
+    name: RSession acceptance · ubuntu-24.04 (with PostgreSQL 17 and Java)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    services:
+      postgres:
+        image: postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: omb
+          POSTGRES_PASSWORD: omb-ci-disposable      # disposable container, reachable only on this runner
+          POSTGRES_DB: omb
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U omb" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      OMOPBRIDGE_POSTGRES_URL: postgresql://omb:omb-ci-disposable@localhost:5432/omb
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: ./.github/actions/omop-setup
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - id: prereq
+        name: Java and the feasibility Environment (SqlRender, DatabaseConnector, FeatureExtraction); GiBleed file
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 40
+        run: |
+          sudo -E R CMD javareconf > evidence/javareconf.log 2>&1 || true
+          python - <<'EOF'
+          import os
+          from omopbridge import Environment
+          repos = [os.environ["RSPM"]] if os.environ.get("RSPM") else []
+          env = Environment("feasibility", isolated=False, repos=repos)
+          for p in ("rJava", "SqlRender", "DatabaseConnector", "ParallelLogger", "FeatureExtraction",
+                    "parsnip", "yardstick", "mlr3", "mlr3learners"):
+              print(p, env.install(p).version)
+          EOF
+          mkdir -p "$EUNOMIA_DATA_FOLDER"
+          Rscript -e 'f <- CDMConnector::eunomiaDir("GiBleed"); file.copy(f, Sys.getenv("OMB_GIBLEED_DUCKDB"), overwrite = TRUE)'
+          sha256sum "$OMB_GIBLEED_DUCKDB" | tee evidence/gibleed-duckdb.sha256
+          java -version 2>&1 | tee evidence/java-version.txt
+
+      - id: suite
+        name: "Suite · RSession acceptance tests and the existing embedded suite (regression)"
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 75
+        run: python -m pytest tests -rs --durations=30 --junitxml=evidence/junit-suite.xml
+
+      - id: java
+        name: "Java · OHDSI analysis in an RSession vs native R (SqlRender, DatabaseConnector, FeatureExtraction)"
+        if: always() && steps.prereq.outcome == 'success'
+        timeout-minutes: 40
+        env:
+          OMB_STAGE2_OUT: evidence/java-rsession
+        run: |
+          # the JVM's library path must be set before the process starts (experiment 8a); append only
+          LDP=$(R_HOME=$(R RHOME) sh -c 'LD_LIBRARY_PATH=; . "$R_HOME/etc/ldpaths"; echo "$LD_LIBRARY_PATH"')
+          export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$LDP"
+          python validation/feasibility/stage2.py --rsession sql featureextraction --check
+
+      - id: scientific
+        name: "Scientific · four OMOP benchmarks executed in an RSession vs native R"
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 45
+        run: |
+          python -m validation.runner --rsession cohort_constructor incidence_prevalence \
+            cohort_characteristics patient_profiles | tee evidence/scientific-rsession.txt
+
+      - id: notebook
+        name: Notebook 12 (fresh kernel)
+        if: always() && steps.setup.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          python - <<'EOF'
+          import nbformat
+          from nbclient import NotebookClient
+          path = "examples/12_independent_r_sessions.ipynb"
+          nb = nbformat.read(path, as_version=4)
+          NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": "examples"}}).execute()
+          nbformat.write(nb, "evidence/12_independent_r_sessions.executed.ipynb")
+          print(path, "ok")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rsession-ubuntu
+          path: |
+            evidence/
+            validation-results/
+          retention-days: 14
+          if-no-files-found: warn
