@@ -374,6 +374,53 @@ R is running it cannot be switched: a different `r_home`/`r_version` raises
 raises `VersionConflictError`. In both cases, run the other R or package version in a
 separate Python process (for example its own `Environment`).
 
+### Running whole scripts or native R in a separate process
+OMOPBridge has no job-execution API: a complete study script is an ordinary Python
+program. Select R and the library **inside the script**, write results to an explicit
+folder, and run it in its own process:
+
+```python
+# study.py
+from omopbridge import Environment, OutputDirectory, configure, import_package
+configure(environment=Environment("study-2026"))
+out = OutputDirectory("results/run-01", create=True)
+...   # analysis; write files with out.path("table.csv") and similar
+```
+
+`subprocess.run(..., timeout=...)` kills **only the direct child** when the timeout
+expires. Processes that child started, such as a JVM or `Rscript`, keep running, and with
+captured output `run` can even wait for them. To stop the whole process tree, start the
+script in its own process group and signal the group (POSIX):
+
+```python
+import os, signal, subprocess, sys
+
+with open("study.log", "wb") as log:                       # a file, not a pipe: no deadlock
+    proc = subprocess.Popen([sys.executable, "study.py"], stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        proc.wait(timeout=6 * 3600)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGTERM)                 # the script and its descendants
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+print("exit code:", proc.returncode)                        # negative: ended by that signal
+```
+
+A descendant that starts its own session (`setsid`) leaves the group and is not reached.
+Containers or a scheduler are the right tools for anything stronger: resource limits,
+retries, queues or multiple users. OMOPComposer will use those, not OMOPBridge.
+
+**Native R** works the same way: run `Rscript script.R` with the R installation and library
+of an `Environment`, for example with `env.r.home` (its `bin/Rscript`) and
+`R_LIBS=str(env.library)`. Exchange data through files or a database. This is the
+documented route for Java-based packages on macOS arm64 (ADR 0013). Notebook 11 runs
+CohortDiagnostics' result generation this way. OMOPBridge adds nothing for a purely R
+script, so it provides no wrapper for one.
+
 ### Names and arguments
 - `pkg.fn` resolves an exact export or its unique snake_case alias (`t.test` → `t_test`,
   `as.data.frame` → `as_data_frame`, `readRDS` → `read_rds`). If an alias matches several
