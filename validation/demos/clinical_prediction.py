@@ -120,7 +120,7 @@ def run(backend="duckdb", batch_size=500):
     schemas = {tuple(b.dtypes.astype(str)) for b in batches}
     train, test = data[data["split"] == "train"], data[data["split"] == "test"]
     Xtr, Xte = train[FEATURES].astype(float).to_numpy(), test[FEATURES].astype(float).to_numpy()
-    model = LogisticRegression(penalty=None, solver="newton-cg", max_iter=1000, tol=1e-12)   # unpenalised, like glm
+    model = LogisticRegression(C=np.inf, solver="newton-cg", max_iter=1000, tol=1e-12)   # unpenalised, like glm
     model.fit(Xtr, train["outcome"].astype(int).to_numpy())
     py_coef = [float(model.intercept_[0])] + [float(c) for c in model.coef_[0]]
     y_te, p_te = test["outcome"].astype(int).to_numpy(), model.predict_proba(Xte)[:, 1]

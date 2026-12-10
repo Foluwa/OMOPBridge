@@ -148,7 +148,7 @@ def run(backend="duckdb", replicate=1, batch_size=500, seed=0):
             tr = [_matrix(df) for df in _batches(DBI, con, train_sql, batch_size)]
             Xa = np.concatenate([a for a, _ in tr]); ya = np.concatenate([b for _, b in tr])
             Xa = (np.where(np.isnan(Xa), mean, Xa) - mean) / scale
-            full = LogisticRegression(penalty=None, max_iter=1000).fit(Xa, ya)
+            full = LogisticRegression(C=np.inf, max_iter=1000).fit(Xa, ya)
             Xt = np.concatenate([(np.where(np.isnan(a), mean, a) - mean) / scale for a, _ in
                                  (_matrix(df) for df in _batches(DBI, con, test_sql, batch_size))])
             reference = round(float(roc_auc_score(np.concatenate(labels), full.predict_proba(Xt)[:, 1])), 6)

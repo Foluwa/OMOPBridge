@@ -10,7 +10,16 @@ action <- if (length(args) > 1 && nzchar(args[2])) args[2] else ""
 wait <- if (length(args) > 2) as.numeric(args[3]) else 3
 b <- chromote::ChromoteSession$new(width = 1400, height = 1000)
 on.exit(try(b$close(), silent = TRUE), add = TRUE)
-b$Page$navigate(url); b$Page$loadEventFired(timeout_ = 60)
+# Wait for the page by polling readyState (waiting on loadEventFired after navigate can miss
+# an event that has already fired); navigate again once if it has not loaded in 60 s.
+loaded <- function() isTRUE(tryCatch(b$Runtime$evaluate("document.readyState === 'complete'",
+  returnByValue = TRUE)$result$value, error = function(e) FALSE))
+for (attempt in 1:2) {
+  b$Page$navigate(url, wait_ = FALSE)
+  t0 <- Sys.time()
+  while (!loaded() && as.numeric(difftime(Sys.time(), t0, units = "secs")) < 60) Sys.sleep(0.25)
+  if (loaded()) break
+}
 js <- function(code) b$Runtime$evaluate(code, awaitPromise = TRUE, returnByValue = TRUE)$result$value
 connected <- FALSE
 for (i in seq_len(240)) {                                     # up to 60 s: Shiny's websocket
