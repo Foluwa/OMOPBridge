@@ -71,6 +71,7 @@ are deleted at the end.
 | 08 | [End-to-end research](08_end_to_end_research.ipynb) | a full study, from characterisation, codelists and cohorts to incidence, survival, export and OmopStudyBuilder scaffolding | GiBleed (DuckDB) |
 | 09 | [Database-native analytics](09_database_native_analytics.ipynb) | `RObject.pipe`, `r.expr` value binding, SQL inspection, `compute()` into a write schema, DBI batches | GiBleed (DuckDB) |
 | 10 | [Clinical prediction](10_clinical_prediction.ipynb) | cohorts and features in the database (CDMConnector, PatientProfiles); tidymodels and mlr3 models; a scikit-learn model on DBI batches; compared with native R. Needs scikit-learn (demonstration only) | GiBleed (DuckDB) |
+| 11 | [Shiny applications](11_shiny_applications.ipynb) | `ShinyApp`: run existing R Shiny apps in their own R processes (URL, logs, errors, cleanup); OmopViewer static and dynamic, PhenotypeR Shiny Diagnostics, CohortDiagnostics Diagnostics Explorer; several apps side by side; local vs remote access | GiBleed (DuckDB) |
 
 **Recommended order:** 01 → 02 → 03 → 04 → 05 → 06 → 08. Notebook 07 can be read at
 any point after 01. It matters when you need reproducible or pinned R environments.

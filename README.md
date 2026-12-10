@@ -560,6 +560,91 @@ out.manifest()["files"]   # new/changed files: relative path, kind, media type, 
   which differs when OMOPBridge passes values.
 - Self-contained widgets, R Markdown and Quarto need Pandoc (and the Quarto CLI).
 
+### Shiny applications
+
+`ShinyApp` runs any existing R Shiny application in its **own native R process**
+(`Rscript`), separate from the embedded R used for analysis. The R packages provide the
+application; OMOPBridge starts it, reports its URL, and stops it. No Python dependency is
+added. Notebook: `examples/11_shiny_applications.ipynb`.
+
+```python
+from omopbridge import Environment, ShinyApp
+
+env = Environment("study", isolated=False)
+with ShinyApp("results/app", environment=env) as app:           # a directory with app.R (or ui.R + server.R)
+    print(app.url)                                               # http://127.0.0.1:<free port>/
+
+app = ShinyApp(expression="OmopViewer::launchDynamicApp()", environment=env).start()   # an R expression
+app.logs(); app.check(); app.stop()
+```
+
+**Launch patterns:**
+- A **directory**, e.g. one written by a package's own generator with `open = FALSE`:
+  `OmopViewer::exportStaticApp()` or `PhenotypeR::shinyDiagnostics()`.
+- An **expression** that returns a Shiny app object (`shiny::shinyApp(...)`,
+  `OmopViewer::launchDynamicApp()`).
+- An **expression that starts the app itself**, e.g.
+  `CohortDiagnostics::launchDiagnosticsExplorer(sqliteDbPath = ...)`. OMOPBridge sets
+  `options(shiny.host, shiny.port, shiny.launch.browser = FALSE)` first, and the expression
+  can use `.omb_host` and `.omb_port`.
+
+**Data** reach the app as files the analytical session wrote: exported summarised results,
+generated app directories, SQLite or RDS. Live R objects and connections are never passed
+between processes.
+
+**R and packages:**
+- `environment=` (or `r_home=`) selects the R installation and library; otherwise the
+  active runtime's Environment is used.
+- Launching never installs anything. A missing package is an error that names it.
+
+**Lifecycle:**
+- **Readiness:** `start()` returns when the app's own process is alive, Shiny reports
+  listening on exactly this host and port, and the URL answers. Another server on the same
+  port is never mistaken for the app.
+- **Running apps:** `check()` detects an unexpected exit, and `logs()` returns the redacted
+  R output.
+- **Stopping:** `stop()` and the `with` block end the whole process group, and apps still
+  running at interpreter exit are stopped. `ShinyApp.running()` lists this session's apps.
+- **Several apps** (e.g. OmopViewer, PhenotypeR and CohortDiagnostics together) each have
+  their own process, port, URL, logs and lifecycle; stopping one does not affect the others.
+
+**Errors.** `ShinyAppError` states what failed, the identifiable cause, host and port, exit
+code or signal, the original R error, a suggestion, and whether cleanup succeeded
+(`cleanup_ok`). For example:
+
+```
+Shiny app at 127.0.0.1:61234: the R process exited before the app was ready (exit code 1).
+Cause: R package 'OmopViewer' is not installed in the selected R library.
+R error:
+Error in loadNamespace(x) : there is no package called 'OmopViewer'
+Suggestion: install it into the Environment you pass (environment=...), e.g. Environment(...).install('OmopViewer'); OMOPBridge never installs packages when launching an app.
+Cleanup: all processes stopped.
+```
+
+A port you request that is busy is refused (`port N on 127.0.0.1 is not available`), never
+silently replaced. A free port is retried at most three times. Ports below 1024 usually need
+administrator rights. Apps whose files are found with `here::here()` (e.g. PhenotypeR's)
+look for the nearest project root: inside another project or Git repository, add an empty
+`.here` file to the app folder.
+
+**Network access is yours to decide.** OMOPBridge behaves like any local application
+server:
+- **Default binding:** `127.0.0.1` (this machine only) and a free port; the browser is never
+  opened.
+- **Remote notebooks:** in JupyterHub, Colab or a cloud VM, `app.url` refers to the machine
+  where R runs, not necessarily your browser. Use SSH port forwarding
+  (`ssh -L 8050:127.0.0.1:<port> host`), Colab's own port forwarding, an institutional proxy
+  or other approved infrastructure. OMOPBridge does not configure tunnels or proxies, and it
+  cannot tell whether your browser can reach the app.
+- **Other hosts:** `host="0.0.0.0", allow_remote=True` only makes the app listen on all
+  interfaces. It does **not** make it publicly reachable, and it adds **no authentication or
+  encryption**. Deploying to remote users (authentication, TLS, access control) belongs to
+  your infrastructure.
+- **Permissions:** an app runs native R code with your permissions; `ShinyApp` is not a
+  sandbox.
+- **Data:** use authorised, summarised results (minimum cell counts applied). Running an app
+  locally does not make its data suitable for external exposure.
+
 ### Metadata for applications
 
 ```python

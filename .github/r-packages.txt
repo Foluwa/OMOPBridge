@@ -6,9 +6,11 @@ CDMConnector
 CodelistGenerator
 CohortCharacteristics
 CohortConstructor
+CohortGenerator
 CohortSurvival
 DBI
 DT
+DatabaseConnector
 DiagrammeR
 DiagrammeRsvg
 DrugUtilisation
@@ -16,12 +18,16 @@ IncidencePrevalence
 Matrix
 OmopSketch
 OmopStudyBuilder
+OmopViewer
 PatientProfiles
+PhenotypeR
 R6
 RColorBrewer
 RPostgres
+RSQLite
 Rcpp
 S7
+SqlRender
 TreatmentPatterns
 V8
 arrow
@@ -39,6 +45,7 @@ broom
 bslib
 cachem
 checkmate
+chromote
 cli
 clipr
 clock
@@ -62,6 +69,7 @@ ggplot2
 glue
 gt
 gtable
+here
 highr
 hms
 htmltools
@@ -92,6 +100,8 @@ plotly
 prettyunits
 progress
 purrr
+qs2
+rJava
 ragg
 rappdirs
 reactR
