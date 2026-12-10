@@ -277,7 +277,7 @@ kable(data.frame(Analysis = c("Incidence", "Point prevalence"),
 plotIncidence(r_incidence, facet = c("denominator_age_group", "denominator_sex"))
 ```
 
-The plot above is drawn by native R. Notebook `05_epidemiological_analysis.ipynb`
+The plot above is drawn by native R. Notebook `08_epidemiological_analysis.ipynb`
 shows the same plot produced from Python.
 
 ## Timing (illustrative)

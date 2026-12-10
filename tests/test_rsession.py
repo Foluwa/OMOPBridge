@@ -968,10 +968,10 @@ def _execute(kc, code, timeout=600):
     raise TimeoutError(code[:80])
 
 
-def test_notebook_12_runs_in_a_fresh_kernel():
+def test_session_notebook_runs_in_a_fresh_kernel():
     km, kc = _kernel()
     try:
-        nb = json.loads((ROOT / "examples" / "12_independent_r_sessions.ipynb").read_text())
+        nb = json.loads((ROOT / "examples" / "15_independent_r_sessions.ipynb").read_text())
         outputs = []
         for cell in nb["cells"]:
             if cell["cell_type"] == "code":

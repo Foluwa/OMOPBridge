@@ -107,7 +107,7 @@ jobs:
         run: python -m pytest tests -rs --durations=30 --junitxml=evidence/junit-suite.xml
 
       - id: notebooks
-        name: Notebooks 01-10 (fresh kernels, non-interactive R) and artefact scan
+        name: All notebooks (fresh kernels, non-interactive R) and artefact scan
         if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 40
         run: |
@@ -211,7 +211,7 @@ jobs:
         run: python -m pytest tests -rs --durations=30 --junitxml=evidence/junit-suite.xml
 
       - id: notebooks
-        name: Notebooks 01-10 (fresh kernels, non-interactive R) and artefact scan
+        name: All notebooks (fresh kernels, non-interactive R) and artefact scan
         if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 40
         run: |

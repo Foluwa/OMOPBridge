@@ -398,7 +398,7 @@ omb.stop()                                         # idempotent; True when every
 ```
 
 A `with RSession() as s:` block is an optional convenience with identical behaviour.
-Notebook 12 shows both.
+Notebook 15 shows both.
 
 **What runs where.**
 - R packages, database connections and lazy tables live **in the session**.
@@ -569,7 +569,7 @@ retries, queues or multiple users. OMOPComposer will use those, not OMOPBridge.
 **Native R** works the same way: run `Rscript script.R` with the R installation and library
 of an `Environment`, for example with `env.r.home` (its `bin/Rscript`) and
 `R_LIBS=str(env.library)`. Exchange data through files or a database. This is the
-documented route for Java-based packages on macOS arm64 (ADR 0013). Notebook 11 runs
+documented route for Java-based packages on macOS arm64 (ADR 0013). Notebook 13 runs
 CohortDiagnostics' result generation this way. OMOPBridge adds nothing for a purely R
 script, so it provides no wrapper for one.
 
@@ -676,7 +676,7 @@ the only production backend.
 
 Build queries with the original R packages, chain them, bind Python values safely, persist
 results in the database, and retrieve explicitly ([ADR 0012](docs/decisions/0012-pythonic-analytics.md);
-notebook `examples/09_database_native_analytics.ipynb`):
+notebook `examples/11_database_native_analytics.ipynb`):
 
 ```python
 q = (cdm["person"]
@@ -699,7 +699,7 @@ dplyr.collect(q).to_pandas()                                             # expli
   convert each batch with `.to_pandas(nullable=True)`; otherwise NULL-free batches use
   NumPy `int32`/`bool`. Details: `docs/audits/postgresql-validation.md`.
 
-**End-to-end clinical prediction** (notebook `examples/10_clinical_prediction.ipynb`;
+**End-to-end clinical prediction** (notebook `examples/12_clinical_prediction.ipynb`;
 `docs/audits/clinical-prediction-demo.md`). It combines these pieces:
 - cohorts and features are built in the database with CDMConnector and PatientProfiles;
 - tidymodels and mlr3 models are fitted through OMOPBridge;
@@ -764,7 +764,7 @@ out.manifest()["files"]   # new/changed files: relative path, kind, media type, 
 `ShinyApp` runs any existing R Shiny application in its **own native R process**
 (`Rscript`), separate from the embedded R used for analysis. The R packages provide the
 application; OMOPBridge starts it, reports its URL, and stops it. No Python dependency is
-added. Notebook: `examples/11_shiny_applications.ipynb`.
+added. Notebook: `examples/13_shiny_applications.ipynb`.
 
 ```python
 from omopbridge import Environment, ShinyApp
@@ -840,7 +840,7 @@ Dynamic apps (`OmopViewer::launchDynamicApp()`) are built in memory: customise t
 their arguments or in-app controls; there are no files to edit. CohortDiagnostics runs from
 the installed package unless `makePublishable = TRUE` writes an editable copy to
 `publishDir`. To apply edits, stop the app and start it again; there is no automatic reload.
-See notebook 11, section 9.
+See notebook 13, section 9.
 
 **Network access is yours to decide.** OMOPBridge behaves like any local application
 server:

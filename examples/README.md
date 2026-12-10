@@ -62,20 +62,24 @@ are deleted at the end.
 | # | Notebook | What it covers | Data |
 |---|---|---|---|
 | 01 | [Getting started](01_getting_started.ipynb) | importing R packages, function discovery, parameter introspection, metadata, calling R, converting to Python and pandas, errors and warnings | base R only |
-| 02 | [Database connectivity](02_database_connectivity.ipynb) | in-memory omock, DuckDB and optional PostgreSQL behind one shared workflow; read/write schemas, lazy queries, SQL, explicit collection | GiBleed |
+| 02 | [Database connectivity](02_database_connectivity.ipynb) | in-memory omock, DuckDB and optional PostgreSQL behind one shared workflow; read/write schemas, lazy queries, SQL, explicit collection; your own tables and prefixes | GiBleed |
 | 03 | [Database characterisation](03_database_characterisation.ipynb) | OmopSketch: snapshot, demographics, observation periods, clinical records, missing data, concept use, trends; gt tables, plots, widgets; empty results explained | GiBleed (DuckDB) |
 | 04 | [Cohort design](04_cohort_design.ipynb) | CodelistGenerator, CDMConnector, CohortConstructor (eligible study populations step by step with `RObject.pipe`: age, prior observation, indication, exclusion, first eligible exposure; attrition), omopgenerics, PatientProfiles, CohortCharacteristics | GiBleed (DuckDB) |
-| 05 | [Epidemiological analysis](05_epidemiological_analysis.ipynb) | IncidencePrevalence, CohortSurvival (including competing risks), DrugUtilisation, TreatmentPatterns | package synthetic data, GiBleed |
-| 06 | [Visualisation and reporting](06_visualisation_and_reporting.ipynb) | ggplot2 from Python, visOmopResults tables (gt, flextable, reactable), plots, plotly widgets, exporting and importing results; collecting outputs with `OutputDirectory` (safe paths, manifest with widget assets) | mock results, GiBleed |
-| 07 | [Advanced interoperability](07_advanced_interoperability.ipynb) | R installations, isolated environments, custom R packages, version requirements, lockfiles and restore, compatibility reports, CRAN/GitHub/r-universe/Bioconductor sources | temporary environment |
-| 08 | [End-to-end research](08_end_to_end_research.ipynb) | a full study, from characterisation, codelists and cohorts to incidence, survival, export and OmopStudyBuilder scaffolding | GiBleed (DuckDB) |
-| 09 | [Database-native analytics](09_database_native_analytics.ipynb) | `RObject.pipe`, `r.expr` value binding, SQL inspection, `compute()` into a write schema, DBI batches | GiBleed (DuckDB) |
-| 10 | [Clinical prediction](10_clinical_prediction.ipynb) | cohorts and features in the database (CDMConnector, PatientProfiles); tidymodels and mlr3 models; a scikit-learn model on DBI batches; compared with native R. Needs scikit-learn (demonstration only) | GiBleed (DuckDB) |
-| 11 | [Shiny applications](11_shiny_applications.ipynb) | `ShinyApp`: run existing R Shiny apps in their own R processes (URL, logs, errors, cleanup); OmopViewer static and dynamic, PhenotypeR Shiny Diagnostics, CohortDiagnostics Diagnostics Explorer; several apps side by side; local vs remote access | GiBleed (DuckDB) |
-| 12 | [Independent R sessions](12_independent_r_sessions.ipynb) | `RSession`: a persistent R session in its own process; database-first analysis in it, explicit conversion, ownership, parallel sessions with `concurrent.futures`, logs, interruption and stopping | GiBleed (DuckDB) |
+| 05 | [Refining cohorts](05_refining_cohorts.ipynb) | CohortConstructor: treatment periods, follow-up, combining, stratifying and matching cohorts; immortal time | GiBleed (DuckDB) |
+| 06 | [Checking phenotypes](06_checking_phenotypes.ipynb) | PhenotypeR: whether the database, codes, people and rates are what we expect | GiBleed (DuckDB) |
+| 07 | [Patient information](07_patient_information.ipynb) | PatientProfiles: demographics, observation time, flags, counts, dates and days; time windows | GiBleed (DuckDB) |
+| 08 | [Epidemiological analysis](08_epidemiological_analysis.ipynb) | IncidencePrevalence, CohortSurvival (including competing risks), DrugUtilisation (including stopping, restarting and switching), TreatmentPatterns | package synthetic data, GiBleed |
+| 09 | [Visualisation and reporting](09_visualisation_and_reporting.ipynb) | ggplot2 from Python, visOmopResults tables (gt, flextable, reactable), plots, plotly widgets, exporting and importing results; collecting outputs with `OutputDirectory` (safe paths, manifest with widget assets) | mock results, GiBleed |
+| 10 | [End-to-end research](10_end_to_end_research.ipynb) | a full study, from characterisation, codelists and cohorts to incidence, survival, export and OmopStudyBuilder scaffolding | GiBleed (DuckDB) |
+| 11 | [Database-native analytics](11_database_native_analytics.ipynb) | `RObject.pipe`, `r.expr` value binding, SQL inspection, `compute()` into a write schema, DBI batches | GiBleed (DuckDB) |
+| 12 | [Clinical prediction](12_clinical_prediction.ipynb) | cohorts and features in the database (CDMConnector, PatientProfiles); tidymodels and mlr3 models; a scikit-learn model on DBI batches; compared with native R. Needs scikit-learn (demonstration only) | GiBleed (DuckDB) |
+| 13 | [Shiny applications](13_shiny_applications.ipynb) | `ShinyApp`: run existing R Shiny apps in their own R processes (URL, logs, errors, cleanup); OmopViewer static and dynamic, PhenotypeR Shiny Diagnostics, CohortDiagnostics Diagnostics Explorer; several apps side by side; local vs remote access | GiBleed (DuckDB) |
+| 14 | [Advanced interoperability](14_advanced_interoperability.ipynb) | R installations, isolated environments, custom R packages, version requirements, lockfiles and restore, compatibility reports, CRAN/GitHub/r-universe/Bioconductor sources | temporary environment |
+| 15 | [Independent R sessions](15_independent_r_sessions.ipynb) | `RSession`: a persistent R session in its own process; database-first analysis in it, explicit conversion, ownership, parallel sessions with `concurrent.futures`, logs, interruption and stopping | GiBleed (DuckDB) |
 
-**Recommended order:** 01 → 02 → 03 → 04 → 05 → 06 → 08. Notebook 07 can be read at
-any point after 01. It matters when you need reproducible or pinned R environments.
+**Recommended order:** work through 01 to 10 as one path, from a first call to a complete
+study. 11 to 15 are advanced topics to read when you need them. Notebooks were renumbered
+in December 2026, so older documents may use the previous numbers.
 
 ## Data and database requirements
 
@@ -92,7 +96,7 @@ any point after 01. It matters when you need reproducible or pinned R environmen
   database you control. The notebook creates and drops its own `omb_example_*`
   schemas. Credentials are passed to the driver through `PG*` variables and are never
   printed.
-- **Network installs (optional, notebook 07):** set `OMOPBRIDGE_EXAMPLES_NETWORK=1`.
+- **Network installs (optional, notebook 14):** set `OMOPBRIDGE_EXAMPLES_NETWORK=1`.
   Installs go only into a temporary isolated environment.
 
 ## Reports
@@ -124,11 +128,11 @@ explained, with the OMOPBridge code that handles each, in the main README:
 - **PostgreSQL** is supported but not validated (no disposable server configured).
 - **Visual output:** plots, gt tables and widgets are validated by class and data,
   not by appearance (Phase 6).
-- **Shiny and OmopViewer:** not yet integrated. Notebooks 03, 06 and 08 will get
+- **Shiny and OmopViewer:** not yet integrated. Notebooks 03, 09 and 10 will get
   these sections in that phase.
 - **Python machine learning:** converted results are ordinary pandas and NumPy
   objects, so scikit-learn, statsmodels and similar libraries can use them directly.
-  OMOPBridge has no dedicated ML integration, and none is needed for this. Notebook 08
+  OMOPBridge has no dedicated ML integration, and none is needed for this. Notebook 10
   stops at the feature table only to avoid an extra dependency.
 - **TreatmentPatterns:** concept-based cohorts only. CIRCE definitions need CirceR,
   which needs Java. `counts_age` is not reproducible in native R itself.
