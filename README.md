@@ -627,6 +627,22 @@ administrator rights. Apps whose files are found with `here::here()` (e.g. Pheno
 look for the nearest project root: inside another project or Git repository, add an empty
 `.here` file to the app folder.
 
+**Customising and regenerating apps.** Generated apps are ordinary R Shiny code:
+1. Use the generator's own arguments first, which survive regeneration. For example,
+   `OmopViewer::exportStaticApp(title=, theme=, logo=, panelDetails=, ...)` and
+   `PhenotypeR::shinyDiagnostics(minCellCount=, expectationsDir=, ...)`;
+   `inspect.signature(pkg.fn)` lists them.
+2. Regenerate when results or settings change, **into a new directory**. Generators replace
+   existing files without asking, including your edits.
+3. To edit a static app, copy its directory and change `ui.R`, `server.R`, `global.R` or CSS
+   in `www/`, or write your own `app.R`. Then run it with `ShinyApp`.
+
+Dynamic apps (`OmopViewer::launchDynamicApp()`) are built in memory: customise them through
+their arguments or in-app controls; there are no files to edit. CohortDiagnostics runs from
+the installed package unless `makePublishable = TRUE` writes an editable copy to
+`publishDir`. To apply edits, stop the app and start it again; there is no automatic reload.
+See notebook 11, section 9.
+
 **Network access is yours to decide.** OMOPBridge behaves like any local application
 server:
 - **Default binding:** `127.0.0.1` (this machine only) and a free port; the browser is never
