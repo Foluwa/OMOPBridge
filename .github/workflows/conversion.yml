@@ -27,9 +27,9 @@ jobs:
     name: ${{ matrix.os }} · Python ${{ matrix.python }} · ${{ matrix.deps }}
     runs-on: ${{ matrix.os }}             # standard free GitHub-hosted runners only
     timeout-minutes: 45
-    # The "minimum" row checks the declared lower bounds; it is reported, and only claimed
-    # as supported once it has passed.
-    continue-on-error: ${{ matrix.deps == 'minimum' }}
+    # The "minimum" row checks the declared lower bounds, and the "candidate" rows check Python
+    # versions not yet claimed as supported; they are reported, and only claimed once passed.
+    continue-on-error: ${{ matrix.deps == 'minimum' || matrix.deps == 'candidate' }}
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +37,9 @@ jobs:
           - {os: ubuntu-latest, python: "3.12", deps: current}
           - {os: macos-latest,  python: "3.12", deps: current}
           - {os: ubuntu-24.04,  python: "3.9",  deps: minimum}   # 3.9 is not offered on newer images
+          - {os: ubuntu-latest, python: "3.10", deps: candidate}  # current dependencies
+          - {os: ubuntu-latest, python: "3.11", deps: candidate}
+          - {os: ubuntu-latest, python: "3.13", deps: candidate}
     env:
       RPY2_CFFI_MODE: ABI           # canonical mode (README): no compiler needed for rpy2
       OMOPBRIDGE_CONVERSION_OUTCOMES: conversion-outcomes.json
@@ -62,7 +65,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Install OMOPBridge (current dependencies)
-        if: matrix.deps == 'current'
+        if: matrix.deps != 'minimum'
         run: python -m pip install -e ".[test]"
 
       - name: Install OMOPBridge (minimum declared dependencies)
