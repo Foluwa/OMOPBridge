@@ -22,6 +22,35 @@ omopbridge doctor          # R found, same architecture, rpy2 starts R
 
 Leave `RPY2_CFFI_MODE` unset unless `omopbridge doctor` recommends `RPY2_CFFI_MODE=ABI`.
 
+### Two local environments: compatibility and current dependencies
+One source checkout, installed in editable mode into **two isolated virtual environments**.
+There is no second copy of the code. Each environment checks a different end of the
+supported range:
+
+| Environment | Python | Dependencies | Checks |
+|---|---|---|---|
+| `.venv` | 3.9 (Xcode, arm64) | older releases, as far as Python 3.9 allows (scikit-learn 1.6, NumPy 2.0) | backward compatibility, the full verification |
+| `.venv-py312` | 3.12 (uv-managed, arm64) | current releases, as in CI's `validation.yml` | deprecations and removals in new pandas, NumPy and scikit-learn before CI sees them |
+
+Python 3.12 comes from uv's standalone CPython build, installed in the home folder. No admin
+rights, no Homebrew, and no change to system Python or R. To set it up:
+
+```bash
+# uv: the official release binary into ~/.local/bin (verify the .sha256 published beside it)
+~/.local/bin/uv python install 3.12
+~/.local/bin/uv venv --python 3.12 .venv-py312
+RPY2_CFFI_MODE=ABI ~/.local/bin/uv pip install --python .venv-py312/bin/python \
+    -e ".[test]" scikit-learn scipy nbclient nbformat ipykernel   # the same list as CI's setup
+```
+
+To select an environment, call its interpreter, for example
+`.venv-py312/bin/python -m pytest tests`, or `source .venv-py312/bin/activate`. The analytical
+and testing packages (scikit-learn, SciPy, Jupyter) are installed only into these
+environments. OMOPBridge's only mandatory dependency remains `rpy2`.
+
+To remove it: delete `.venv-py312`, and `~/.local/share/uv` and `~/.local/bin/uv*` if nothing
+else uses them.
+
 ## 2. R packages: restore the locked versions into an isolated library
 
 `validation/validation.lock.json` locks the 112 R packages used by `validation/`. All
