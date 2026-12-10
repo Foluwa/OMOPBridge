@@ -134,6 +134,30 @@ abstract base class shared with `RObject`.
 - **Data movement.** Database-native and R-first. Lazy tables stay lazy inside their
   session; only explicitly requested conversions reach the parent.
 
+## Implementation (CP2, 2026-12-10)
+- **Code.**
+  - `omopbridge/session.py`: the parent side (`RSession`, private proxies, bounded I/O,
+    error reconstruction, live output).
+  - `omopbridge/_session_child.py`: the child loop, run as `python -c`.
+  - `RSessionError` in `exceptions.py`.
+  - `conversion.py`, `objects.py`, `package.py` and `runtime.py` are unchanged. The backend contract gains one
+    operation, `set_interrupt_pending` (`backend.py`, `_rpy2_backend.py`), so rpy2 stays isolated.
+- **Ctrl-C.** The parent replaces Python's default SIGINT handler only while a request
+  runs in the main thread. It counts interrupts; it never raises inside a read or write.
+  Requests and replies carry sequence numbers, and a reply must match its request. In the
+  child, SIGINT sets R's own `R_interrupts_pending` flag, and only while a request is
+  being evaluated; otherwise the signal is only recorded. The flag is cleared at every
+  request boundary.
+  - Raising `KeyboardInterrupt` instead proved unreliable. It can land in rpy2's callback
+    wrapper and be lost, so CPU-bound R loops could not be interrupted. This also affects
+    embedded mode, where it is not changed.
+- **Fault injection** is reachable only through private module attributes that the tests
+  set. It is never read from the environment.
+- **Validation:** `tests/test_rsession.py`; `validation.runner --rsession` and
+  `stage2.py --rsession`, which run the unmodified benchmark and Java comparison scripts
+  in a session; the Linux workflow `rsession.yml`. Results:
+  `docs/feasibility/phase10-rsession-acceptance.md`.
+
 ## Consequences
 - Researchers move a workflow into a session by changing where `import_package` and `r`
   come from. Remaining differences are documented: object types, a per-operation round

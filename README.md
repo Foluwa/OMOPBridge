@@ -374,6 +374,158 @@ R is running it cannot be switched: a different `r_home`/`r_version` raises
 raises `VersionConflictError`. In both cases, run the other R or package version in a
 separate Python process (for example its own `Environment`).
 
+### Independent R sessions (RSession)
+`RSession` starts an **independent, persistent R session in its own process**, with the
+same analytical API as embedded OMOPBridge. Embedded execution stays the default.
+
+Use a session to:
+- keep your Python process alive if an R package crashes;
+- stop a long call without restarting Python;
+- run work in parallel;
+- use two versions of a package, or two Environments, at the same time.
+
+```python
+from omopbridge import RSession
+
+omb = RSession()                                   # returns when the session's R is ready
+omock = omb.import_package("omock")
+dplyr = omb.import_package("dplyr")
+cdm = omock.mockCdmFromDataset(datasetName="GiBleed")
+result = dplyr.count(cdm["person"], omb.r.expr("gender_concept_id"))
+df = dplyr.collect(result).to_pandas()            # an explicit conversion into Python
+...                                                # later notebook cells keep using omb
+omb.stop()                                         # idempotent; True when everything ended
+```
+
+A `with RSession() as s:` block is an optional convenience with identical behaviour.
+Notebook 12 shows both.
+
+**What runs where.**
+- R packages, database connections and lazy tables live **in the session**.
+- Filtering, joins and aggregation run in the database, as with embedded R.
+- Only what you explicitly convert (`collect()`, `.to_pandas()`, `.to_python()`) reaches
+  your process. Nothing is collected automatically.
+
+Results come back as the same Python values as with embedded R. R objects come back as
+session-owned objects with the public operations of `RObject`, `Package` and
+`RFunction`, but `isinstance(x, RObject)` is false for them.
+
+**Choosing R and Environment.**
+- `RSession(environment=None, *, r_home=None, call_timeout=None, startup_timeout=120.0)`.
+- By default a session uses the R installation and Environment that this process's
+  embedded R uses, if it is running; otherwise the defaults of a fresh `configure()`.
+  Pass `environment=` or `r_home=` to choose. Conflicting choices raise before anything
+  starts.
+- Several sessions can use different Environments, or the same one: they share its
+  installed library on disk, and their loaded state is independent.
+- Never inherited: options, the random-number state, loaded packages, objects, and
+  converters registered with `register_converter`.
+
+**Ownership.**
+- An object belongs to the runtime that created it. Passing a session's object to the
+  embedded R or to another session, or an embedded object to a session, raises
+  `InvalidHandleError`. Objects never move or copy themselves between runtimes.
+- A session's objects cannot be pickled.
+- After `stop()`, a session's objects raise `RSessionError`.
+
+**Custom converters.**
+- Converters you registered in your process do not run inside a session.
+- Instead of converting differently, a session **refuses**, with `ConversionError`:
+  - a Python value of a type with a registered converter;
+  - a conversion that would reach an R class with a registered converter.
+- Other calls are unaffected. Convert such values yourself before or after the call.
+
+**Timeouts, stopping and crashes.**
+- `call_timeout` (seconds) bounds each call. It counts from when the call starts in the
+  session to the complete reply; time spent waiting behind another thread's call is not
+  counted. A call that exceeds it **ends the session**. `startup_timeout` bounds startup.
+- `stop()` never waits for a running call. It ends the session and its whole process
+  group, including R's own worker processes (for example `parallel::mclapply`), and
+  waiting callers get `RSessionError`.
+- If R crashes, the session ends and `RSessionError` reports the exit code or signal and
+  the end of the log. Your Python process continues.
+- An `RSessionError` reports what was observed (`cause`, `exit_code`, `signal`,
+  `cleanup_ok`). A `SIGKILL` is reported as such, without guessing who sent it.
+- A session is never restarted automatically: create a new one.
+
+**Ctrl-C and *Interrupt kernel*.**
+- During a call in the main thread, Ctrl-C interrupts R.
+- If R stops within about two seconds and the session's reply arrives intact, the session
+  **and its objects are kept**. Otherwise, for example when R code ignores interrupts or
+  native code does not check for them, the session is ended. `KeyboardInterrupt` is
+  raised either way.
+- The interrupted operation is **not rolled back**. Partial effects remain: changed R
+  objects or options, files, and database writes. Check, or roll back, an open database
+  transaction before continuing.
+- `call_timeout` and `stop()` always end the session.
+
+**Output and logs.**
+- R's console output (`cat`, `message`, warnings printed by packages) is shown in your
+  process while a call runs. This is best effort: it can arrive late, and very large
+  output is skipped with a note.
+- `omb.logs()` returns the most recent 10 MiB of the session's log, after a line saying
+  how much was omitted. `omb.logs(max_bytes=None)` returns all of it, and
+  `max_bytes=1_000_000` chooses another bound.
+- Logs stay readable after `stop()` and after a failure. They are deleted when the
+  `RSession` object is garbage-collected or Python exits.
+- Bounding what `logs()` returns does not bound the log file on disk.
+- Logs are redacted like other OMOPBridge logs (URL credentials and known token
+  variables). R code can still print other sensitive values.
+- `omb.info()` and `omb.is_running()` are instant and never wait for a call.
+
+**Parallel work.** Each session runs one call at a time; calls from several threads take
+turns. For parallel work, use several sessions with ordinary threads or
+`concurrent.futures`:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+sessions = [RSession(), RSession()]
+try:
+    with ThreadPoolExecutor(len(sessions)) as pool:
+        results = list(pool.map(lambda s: s.r.eval("Sys.getpid()"), sessions))
+finally:
+    for s in sessions:
+        s.stop()
+```
+
+Executors and sessions are separate things:
+- **Cancelling:** `Future.cancel()` only cancels calls that have not started. To abandon a
+  running call, call `stop()` on its session.
+- **Timeouts:** `Future.result(timeout=...)` stops *waiting* for a call; the call keeps
+  running. `call_timeout` ends the session when a call takes too long.
+- **Shutting down:** an executor waits for its running calls when it shuts down, including
+  at interpreter exit. So stop sessions with long calls before leaving the executor's
+  `with` block. With nested `with` blocks, put the sessions *inside* the executor so they
+  are stopped first.
+
+**Cleanup.**
+- Sessions still running when Python exits normally are stopped.
+- If your process is killed, each session notices (it checks every half second) and
+  ends its process group. This is best effort, not a guarantee: a session that is itself
+  frozen or killed cannot do it.
+
+**Databases.**
+- A terminated session's connections close when its process ends.
+- On PostgreSQL, the server rolls back uncommitted work and drops temporary tables when it
+  notices the disconnection. Committed work stays committed.
+- A query that was running can continue on the server until it finishes. Server settings
+  such as `statement_timeout` and `client_connection_check_interval` control that.
+  OMOPBridge never changes server settings.
+- DuckDB's file lock is released when the process holding it ends.
+
+**Limits.**
+- RSession isolates runtime state and ordinary failures (R errors, crashes, termination).
+  It is **not a security sandbox**: the two processes exchange pickled data and must
+  trust each other.
+- Sessions share the host's memory and CPU. Memory exhaustion in one can affect others.
+  OMOPBridge sets no memory or CPU limits.
+- Each session has its own R, so memory use grows with the number of sessions.
+- Tested on macOS arm64 (Linux: see the Phase 10 acceptance report). POSIX only: Windows is
+  not supported.
+- Design and evidence: ADR 0014 and
+  [docs/feasibility/phase10-rsession-feasibility.md](docs/feasibility/phase10-rsession-feasibility.md).
+
 ### Running whole scripts or native R in a separate process
 OMOPBridge has no job-execution API: a complete study script is an ordinary Python
 program. Select R and the library **inside the script**, write results to an explicit
@@ -963,8 +1115,8 @@ packages must be installed in R for their tests.
   [docs/phase5-plan.md](docs/phase5-plan.md), whose status table is canonical.
 - Deferred to later phases: metadata caching and Python stub generation, return-class and
   output-capability metadata; plot, widget and file artefacts (phase 6); Shiny and
-  reports (phases 7–9); worker processes for running several R or package versions at
-  once (phase 10); SciPy/Arrow interchange.
+  reports (phases 7–9); SciPy/Arrow interchange. Independent R sessions (`RSession`,
+  phase 10) run several R or package versions at once; see above.
 - Installation limits: specific CRAN versions are built from source, so packages with
   compiled code need a working toolchain (check `build_tools` in the doctor). pak always
   needs that toolchain, even for pure-R packages. GitLab subgroups and private hosts work
@@ -981,8 +1133,8 @@ packages must be installed in R for their tests.
     them on any thread.
   - Do not fork after R has started. A forked child gets `RuntimeStateError`, even when it
     forked from inside an active session, and never releases inherited R objects.
-  - For parallel work, or different R or package versions, use separate processes
-    (`multiprocessing` with `spawn`). See the `Runtime` docstring.
+  - For parallel work, or different R or package versions, use `RSession` (above), or
+    separate processes (`multiprocessing` with `spawn`).
 - Not converted automatically: sparse matrices (they stay as `Matrix` objects), difftime
   (explicit conversion refuses), timedelta and complex nested structures. Unsupported
   conversions raise `ConversionError`.

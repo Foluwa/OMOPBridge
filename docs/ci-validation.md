@@ -11,6 +11,7 @@ experiment 8a). No secrets are used. Logs and artifacts contain runner paths onl
 | `extended.yml` | Ubuntu: the full offline suite |
 | `validation.yml` | Independent scientific validation (below): Ubuntu with a PostgreSQL 17 service container, and macOS, with a shared, cached setup (`.github/actions/omop-setup`); optional clean lockfile restoration |
 | `experiment-8a.yml` | Ubuntu 24.04: Java-based OHDSI packages and reticulate through OMOPBridge vs native R (`docs/feasibility/linux-experiment-8a.md`) |
+| `rsession.yml` | Ubuntu 24.04 with PostgreSQL 17 and Java: Phase 10 `RSession` acceptance. The full suite (RSession tests and the embedded regression), Java-based OHDSI analysis in a session vs native R (`stage2.py --rsession`), four benchmarks executed in sessions (`validation.runner --rsession`), notebook 12 (`docs/feasibility/phase10-rsession-acceptance.md`) |
 
 ## Baseline (2026-12-09, commit `dfbcb63`)
 | Job | Python and libraries | R | Result | Duration |
