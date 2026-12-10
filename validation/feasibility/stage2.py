@@ -1,7 +1,7 @@
 """Stage-2 analytical feasibility (rJava, SqlRender, DatabaseConnector, FeatureExtraction,
 PatientLevelPrediction). Every step runs in a disposable subprocess (a JVM or reticulate
 crash cannot take the caller down), once through OMOPBridge and once in native R, each on
-its own temporary copy of the GiBleed DuckDB file. Usage: stage2.py STEP [STEP ...]
+its own temporary copy of the GiBleed DuckDB file. Usage: stage2.py [--rsession] STEP [STEP ...] (--rsession: OMOPBridge runs in an RSession)
 Requires JAVA_HOME (user-owned JDK) and the feasibility environment (stage2_install.py).
 Steps: rjava, sql, featureextraction, plp_r (Cyclops lasso), plp_python (scikit-learn tree via
 reticulate; set RETICULATE_PYTHON to a Python with scikit-learn)."""
@@ -23,6 +23,20 @@ PY_HEAD = textwrap.dedent('''
     base = import_package("base")
     DB = sys.argv[1]
     def out(d): print("RESULT " + json.dumps(d, default=str))
+''')
+# The same steps with OMOPBridge executing in an RSession (Phase 10): only where
+# import_package and r come from changes. The session's shutdown is reported separately.
+PY_HEAD_RSESSION = textwrap.dedent('''
+    import json, sys
+    from omopbridge import Environment, RSession
+    session = RSession(Environment("feasibility", isolated=False))
+    import_package, r = session.import_package, session.r
+    base = import_package("base")
+    DB = sys.argv[1]
+    def out(d):
+        print("RESULT " + json.dumps(d, default=str))
+        print("SESSION " + json.dumps({"pid": session.info()["pid"], "stopped": session.stop(),
+                                       "embedded_r_started": __import__("omopbridge").runtime._RUNTIME is not None}))
 ''')
 R_HEAD = '.libPaths(c(LIB, .libPaths())); DB <- commandArgs(TRUE)[1]; out <- function(x) cat("RESULT", jsonlite::toJSON(x, auto_unbox = TRUE, digits = NA), "\\n")'
 
@@ -112,7 +126,7 @@ NEW_STEPS = {
 STEPS.update(NEW_STEPS)
 
 
-def run(step):
+def run(step, rsession=False):
     py_body, r_body = STEPS[step]
     results = {}
     for side in ("omopbridge", "native_r"):
@@ -121,7 +135,7 @@ def run(step):
             if step != "rjava":                            # rjava uses no data
                 shutil.copy(GIBLEED, db)                   # never touch the checksummed original
             if side == "omopbridge":
-                cmd = [sys.executable, "-c", PY_HEAD + py_body, db]
+                cmd = [sys.executable, "-c", (PY_HEAD_RSESSION if rsession else PY_HEAD) + py_body, db]
             else:
                 from omopbridge import Environment
                 lib = str(Environment("feasibility", isolated=False).library)
@@ -135,6 +149,9 @@ def run(step):
                 dec = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else (b or "")
                 out, err, code, hung = dec(exc.stdout), dec(exc.stderr), None, True
             lines = [l for l in out.splitlines() if l.startswith("RESULT ")]
+            sessions = [l for l in out.splitlines() if l.startswith("SESSION ")]
+            if sessions:
+                results["rsession"] = json.loads(sessions[-1][8:])
             if lines and (code == 0 or hung):
                 results[side] = json.loads(lines[-1][7:])
                 if hung:      # result printed, then the process did not exit (e.g. reticulate)
@@ -189,15 +206,19 @@ def agree(step, res):
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--check"]
+    rsession = "--rsession" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a not in ("--check", "--rsession")]
     ok = True
     for step in args:
-        res = run(step)
+        res = run(step, rsession=rsession)
         if os.environ.get("OMB_STAGE2_OUT"):              # keep the evidence even if comparing fails
             Path(os.environ["OMB_STAGE2_OUT"]).mkdir(parents=True, exist_ok=True)
             (Path(os.environ["OMB_STAGE2_OUT"]) / f"{step}.json").write_text(json.dumps(res, indent=1, default=str))
         try:
             res["agree"] = agree(step, res) and not res.get("shutdown_hang")
+            if rsession:                                  # executed in the session, which then ended cleanly
+                sess = res.get("rsession") or {}
+                res["agree"] = res["agree"] and sess.get("stopped") is True and sess.get("embedded_r_started") is False
         except Exception as exc:                          # malformed side: record, never crash
             res["agree"], res["agree_error"] = False, f"{type(exc).__name__}: {exc}"
         ok = ok and res["agree"]

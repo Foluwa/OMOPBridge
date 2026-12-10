@@ -73,11 +73,18 @@ def _run(cmd: List[str], env: Dict[str, str], log: Path, timeout: float) -> floa
     return elapsed
 
 
-def run(benchmark: str, *, timeout: float = 3600.0, run_id: Optional[str] = None) -> Dict[str, Any]:
-    """Run one benchmark end to end and return its report (also written to disk)."""
+def run(benchmark: str, *, timeout: float = 3600.0, run_id: Optional[str] = None,
+        execution: str = "embedded") -> Dict[str, Any]:
+    """Run one benchmark end to end and return its report (also written to disk).
+
+    ``execution="rsession"`` runs the same, unmodified ``bridge.py`` with OMOPBridge
+    executing in an :class:`omopbridge.RSession` (see ``validation/rsession_bridge.py``)."""
+    if execution not in ("embedded", "rsession"):
+        raise ValueError("execution must be 'embedded' or 'rsession'")
     spec = load_spec(benchmark)
     folder = Path(spec["_folder"])
     run_id = run_id or datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+    run_id = run_id if execution == "embedded" else f"{run_id}-rsession"
     out = results_root() / spec["name"] / run_id
     out.mkdir(parents=True, exist_ok=True)
     dataset = None
@@ -94,7 +101,8 @@ def run(benchmark: str, *, timeout: float = 3600.0, run_id: Optional[str] = None
         "reference_seconds": _run([shutil.which("Rscript") or "Rscript", "--no-init-file",
                                    str(folder / "reference.R"), str(out / "params.json"),
                                    str(out / "reference.json")], env, out / "reference.log", timeout),
-        "bridge_seconds": _run([sys.executable, str(folder / "bridge.py"), str(out / "params.json"),
+        "bridge_seconds": _run([sys.executable] + (["-m", "validation.rsession_bridge"] if execution == "rsession"
+                                                   else []) + [str(folder / "bridge.py"), str(out / "params.json"),
                                 str(out / "bridge.json")], env, out / "bridge.log", timeout),
     }
     native = None
@@ -129,6 +137,8 @@ def run(benchmark: str, *, timeout: float = 3600.0, run_id: Optional[str] = None
         "results": [r.to_dict() for r in results],
         "native_reproducibility": native,
         "backend": spec.get("backend"),
+        "execution": (json.loads((out / "bridge.json.execution.json").read_text()) if execution == "rsession"
+                      else {"execution": "embedded"}),
         "untested": spec.get("untested", []),
         "inputs": _inputs_summary(results),
         "environment": {"reference": _unbox(ref["environment"]), "bridge": _unbox(got["environment"]),
@@ -195,13 +205,17 @@ def markdown(report: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """``python -m validation.runner <benchmark> [...]``: run and print the summary."""
-    names = argv if argv is not None else sys.argv[1:]
+    """``python -m validation.runner [--rsession] <benchmark> [...]``: run and print the summary."""
+    names = list(argv if argv is not None else sys.argv[1:])
+    execution = "embedded"
+    if "--rsession" in names:
+        names.remove("--rsession")
+        execution = "rsession"
     if not names:
         names = sorted(p.name for p in BENCHMARKS.iterdir() if (p / "spec.json").is_file())
     worst = 0
     for name in names:
-        report = run(name)
+        report = run(name, execution=execution)
         print(f"{report['benchmark']}: {report['status']} {report['summary']} -> "
               f"{results_root() / report['benchmark'] / report['run_id']}")
         worst = max(worst, 1 if report["status"] == cmp.FAILED else 0)
