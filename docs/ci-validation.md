@@ -148,6 +148,42 @@ No assertion, tolerance or skip was loosened.
 - Formal performance, large-scale memory, the 5M/10M-patient runs, controlled timing
   comparisons and database scalability remain on dedicated hardware.
 
+## Shiny applications (Phases 7 and 8, 2026-12-10)
+`validation.yml` also validates the Shiny mechanism and the three scientific applications on
+both platforms. Details are in `docs/feasibility/phase7-8-shiny-acceptance.md`.
+
+**What runs:**
+- `tests/test_shiny_apps.py`: the generic `ShinyApp`, 14 tests;
+- `tests/test_shiny_scientific.py`: OmopViewer static and dynamic, PhenotypeR,
+  CohortDiagnostics, and all three at once, each compared with native R in headless Chrome;
+- notebook 11.
+
+**Setup step (Shiny prerequisites):**
+- The R packages come from `.github/r-packages.txt`: OmopViewer, PhenotypeR, chromote,
+  CohortGenerator and the apps' UI dependencies.
+- CohortDiagnostics (`fc4ad94e47`) and OhdsiShinyModules (`adaaafebee`) are installed from
+  GitHub at pinned commits. The workflow's own read-only `github.token` is used, only to
+  avoid anonymous API rate limits.
+- GiBleed is downloaded as DuckDB via `eunomiaDir`, located through `OMB_GIBLEED_DUCKDB`.
+- The feasibility step runs whenever setup succeeded (`always()`), so a failure in an earlier
+  step does not hide its results.
+
+**Runs:**
+
+| Run | Commit | Ubuntu | macOS | Notes |
+|---|---|---|---|---|
+| 48527671531 | `5513c4a` | Shiny prerequisites failed | Shiny prerequisites failed | HTTP 401 from anonymous GitHub installs; the skipped feasibility step left parsnip missing; missing UI packages. All fixed in `ad11a08` |
+| 48533907575 | `ad11a08` | 508 passed, 2 failed | 491 passed, 2 failed | notebook 11 and every Ubuntu Shiny test passed. The failures: scikit-learn 1.9.1 removed `LogisticRegression(penalty=...)` (notebook 10 and its test); on macOS, one browser page-load timeout |
+| 48555363319 | `d98a6f9` | running at closeout | **passed** | fixes: `C=np.inf` for unpenalised models on all scikit-learn versions; the browser helper polls `document.readyState` and navigates again once |
+
+**Causes worth recording:**
+- **scikit-learn drift:** CI installs current versions, so the removal of `penalty` in 1.9
+  surfaced there first. Local environments on Python 3.9 stop at scikit-learn 1.6, so they
+  could not show it.
+- **Page-load race:** the browser helper waited for the load event only after starting
+  navigation, so on a fast page the event could fire before the wait began. Polling the
+  page state removes the race.
+
 ## What else could move to GitHub Actions
 Standard runners suit **functional and scientific equivalence**, not timing. Each candidate
 reuses existing validation code:
