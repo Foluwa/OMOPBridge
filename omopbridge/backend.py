@@ -186,6 +186,11 @@ class RBackend(Protocol):
         """Route R's console output and error streams to ``out``/``err``; ``None`` restores
         the backend's own default handlers."""
 
+    # -- interrupts ----------------------------------------------------------------------------
+    def set_interrupt_pending(self, pending: bool) -> bool:
+        """Set or clear R's own "user interrupt pending" flag, which R honours at its next
+        interrupt check. Used by RSession children only. Returns False if unsupported."""
+
     # -- escape hatch --------------------------------------------------------------------------
     def native(self, handle: Handle) -> Any:
         """The backend's own object for a handle (``RObject.native``). Backend-specific and

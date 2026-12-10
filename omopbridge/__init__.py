@@ -11,13 +11,15 @@ from .exceptions import (AmbiguousNameError, ArgumentError, CompatibilityError, 
                          ConversionError, ExportNotFoundError,
                          IntegerOverflowError, InvalidHandleError, OMOPBridgeError,
                          PackageDependencyError, PackageInstallError, PackageLoadError, PackageNotFoundError,
-                         PackageVerificationError, PackageVersionError, RExecutionError, RuntimeSelectionError,
+                         PackageVerificationError, PackageVersionError, RExecutionError, RSessionError,
+                         RuntimeSelectionError,
                          RuntimeStateError, RuntimeUnavailableError, RWarning, VersionConflictError)
 from .applications import ShinyApp, ShinyAppError
 from .artifacts import OutputDirectory
 from .objects import RObject
 from .package import Package, RFunction
 from .runtime import R, Runtime, configure, diagnostics, import_package, r
+from .session import RSession
 from . import compatibility
 from .compatibility import compare, snapshot
 from .introspection import annotate, validate_arguments
@@ -31,7 +33,7 @@ __all__ = [
     "InstallResult", "IntegerOverflowError", "OutputDirectory", "ShinyApp", "ShinyAppError", "InvalidHandleError", "OMOPBridgeError", "Package",
     "PackageDependencyError", "PackageInstallError", "PackageLoadError", "PackageNotFoundError",
     "PackageVerificationError", "PackageVersionError", "R",
-    "RExecutionError", "RFunction", "RInstallation", "RObject", "RWarning", "Runtime",
+    "RExecutionError", "RFunction", "RSession", "RSessionError", "RInstallation", "RObject", "RWarning", "Runtime",
     "RuntimeSelectionError", "RuntimeStateError", "RuntimeUnavailableError", "VersionConflictError",
     "VersionSpec", "configure", "diagnostics", "find_r_installations", "import_package",
     "install_package", "missing", "r", "r_installation", "register_converter", "select_r",

@@ -154,3 +154,29 @@ class CompatibilityError(OMOPBridgeError):
 
 class CompatibilityWarning(UserWarning):
     """Interface changes were detected between a baseline and the installed package."""
+
+
+class RSessionError(OMOPBridgeError, RuntimeError):
+    """A failure of an :class:`~omopbridge.RSession` itself, not of the R code it ran.
+
+    Attributes:
+    - ``stage``: ``"startup"`` or ``"call"``.
+    - ``cause``: what was *observed*. One of ``startup_timeout``, ``environment_mismatch``,
+      ``process_exit``, ``call_timeout``, ``stopped``, ``interrupted``, ``protocol``,
+      ``transfer``, ``remote_exception`` or ``unsupported``.
+    - ``exit_code`` and ``signal``: the process exit status, if it ended. A ``SIGKILL`` is
+      reported as such; its sender, e.g. an out-of-memory killer, is not inferred.
+    - ``log_tail``: the end of the redacted session log.
+    - ``cleanup_ok``: whether the session's process group was confirmed gone.
+    - ``remote_type`` and ``remote_traceback``: for an exception type that is not rebuilt
+      locally, its qualified name and the child's traceback, as text.
+    """
+
+    def __init__(self, message: str, *, stage: str = "call", cause: str = "",
+                 exit_code: Optional[int] = None, signal: Optional[str] = None, log_tail: str = "",
+                 cleanup_ok: Optional[bool] = None, remote_type: Optional[str] = None,
+                 remote_traceback: Optional[str] = None):
+        super().__init__(message)
+        self.stage, self.cause, self.exit_code, self.signal = stage, cause, exit_code, signal
+        self.log_tail, self.cleanup_ok = log_tail, cleanup_ok
+        self.remote_type, self.remote_traceback = remote_type, remote_traceback

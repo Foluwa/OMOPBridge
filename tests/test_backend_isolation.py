@@ -17,8 +17,9 @@ FORBIDDEN_NAMES = {"ri", "ro", "rpy2"}
 FORBIDDEN_ATTRS = {"ri", "ro", "rpy2", "native", "RTYPES", "Sexp", "memoryview", "from_memoryview",
                    "NA_Logical", "NA_Integer", "NA_Real", "NA_Character", "NA_Complex",
                    "typeof", "names", "rlock", "localconverter", "RRuntimeError"}
-# Public RObject properties of the same name, used on `self` inside objects.py only.
-ALLOWED_SELF_ATTRS = {"objects.py": {"native", "typeof", "names"}}
+# Public RObject properties of the same name, used on `self` inside these modules only.
+# session.py mirrors them on its own proxies (plain values from the session, not R handles).
+ALLOWED_SELF_ATTRS = {"objects.py": {"native", "typeof", "names"}, "session.py": {"typeof", "names"}}
 
 
 def _modules():

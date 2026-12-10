@@ -111,5 +111,8 @@ class FakeBackend:
     def set_console(self, out, err):
         pass
 
+    def set_interrupt_pending(self, pending):
+        return False
+
     def native(self, handle):
         return handle

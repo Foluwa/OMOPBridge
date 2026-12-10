@@ -217,6 +217,14 @@ class Rpy2Backend:
         return handle.memoryview()
 
     # -- console ----------------------------------------------------------------------------
+    def set_interrupt_pending(self, pending: bool) -> bool:
+        from rpy2.rinterface_lib import openrlib
+        try:
+            openrlib.rlib.R_interrupts_pending = int(pending)
+        except Exception:
+            return False
+        return True
+
     def set_console(self, out: Optional[Callable[[str], None]], err: Optional[Callable[[str], None]]) -> None:
         from rpy2.rinterface_lib import callbacks
         if not hasattr(callbacks, "_omopbridge_defaults"):
