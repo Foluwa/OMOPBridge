@@ -165,7 +165,7 @@ def _posixct_ns(sexp: Any, na: Any, be: Any) -> Optional[Any]:
         return None
     ns = whole.astype(np.int64) * 1_000_000_000 + np.rint((np.where(missing, 0.0, secs) - whole) * 1e9).astype(np.int64)
     out = ns.view("datetime64[ns]").copy()
-    out[missing] = np.datetime64("NaT")
+    out[missing] = np.datetime64("NaT", "ns")
     return out
 
 
@@ -657,7 +657,7 @@ def _date_days(sexp: Any, info: Dict[str, Any], be: Any) -> Any:
     if bad.any():
         raise ConversionError(f"R Date value {float(d[np.argmax(bad)])} is outside Python's date range")
     out = floored.astype(np.int64).astype("datetime64[D]")
-    out[missing] = np.datetime64("NaT")
+    out[missing] = np.datetime64("NaT", "D")
     return out
 
 
