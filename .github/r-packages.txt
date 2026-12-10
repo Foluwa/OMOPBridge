@@ -16,6 +16,7 @@ DiagrammeRsvg
 DrugUtilisation
 IncidencePrevalence
 Matrix
+MeasurementDiagnostics
 OmopSketch
 OmopStudyBuilder
 OmopViewer
@@ -78,12 +79,14 @@ httr2
 isoband
 jquerylib
 jsonlite
+jsonvalidate
 juicyjuice
 knitr
 labeling
 lattice
 lifecycle
 litedown
+lubridate
 magrittr
 markdown
 memoise
@@ -111,9 +114,14 @@ remotes
 renv
 rlang
 rmarkdown
+rsvg
 sass
 scales
+shinyTree
+shinyWidgets
+shinycssloaders
 snakecase
+sortable
 stringi
 stringr
 survival

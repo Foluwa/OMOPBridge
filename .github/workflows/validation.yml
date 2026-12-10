@@ -64,8 +64,11 @@ jobs:
           java-version: "21"
 
       - name: Shiny application prerequisites (Java; CohortDiagnostics pinned from GitHub; GiBleed file)
-        if: steps.setup.outcome == 'success'
+        id: shinyprereq
+        if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 40
+        env:
+          GITHUB_PAT: ${{ github.token }}      # read-only token of this run: public GitHub API access
         run: |
           [ "$RUNNER_OS" = Linux ] && sudo -E R CMD javareconf > /dev/null 2>&1 || true
           python - <<'EOF'
@@ -76,7 +79,7 @@ jobs:
           # GitHub-only packages at the exact commits validated (docs/ci-validation.md)
           for name, repo, ref in (("OhdsiShinyModules", "OHDSI/OhdsiShinyModules", "adaaafebee"),
                                   ("CohortDiagnostics", "OHDSI/CohortDiagnostics", "fc4ad94e47")):
-              r = env.install(name, source="github", repository=repo, ref=ref, auth="none")
+              r = env.install(name, source="github", repository=repo, ref=ref)
               print(name, r.version, r.remote.get("remote_sha", "")[:10])
           EOF
           mkdir -p "$EUNOMIA_DATA_FOLDER"
@@ -85,7 +88,7 @@ jobs:
 
       - id: feasibility
         name: Feasibility Environment for the clinical prediction demo (parsnip, yardstick, mlr3)
-        if: steps.setup.outcome == 'success'
+        if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 30
         run: |
           python - <<'EOF'
@@ -165,8 +168,11 @@ jobs:
           java-version: "21"
 
       - name: Shiny application prerequisites (Java; CohortDiagnostics pinned from GitHub; GiBleed file)
-        if: steps.setup.outcome == 'success'
+        id: shinyprereq
+        if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 40
+        env:
+          GITHUB_PAT: ${{ github.token }}      # read-only token of this run: public GitHub API access
         run: |
           [ "$RUNNER_OS" = Linux ] && sudo -E R CMD javareconf > /dev/null 2>&1 || true
           python - <<'EOF'
@@ -177,7 +183,7 @@ jobs:
           # GitHub-only packages at the exact commits validated (docs/ci-validation.md)
           for name, repo, ref in (("OhdsiShinyModules", "OHDSI/OhdsiShinyModules", "adaaafebee"),
                                   ("CohortDiagnostics", "OHDSI/CohortDiagnostics", "fc4ad94e47")):
-              r = env.install(name, source="github", repository=repo, ref=ref, auth="none")
+              r = env.install(name, source="github", repository=repo, ref=ref)
               print(name, r.version, r.remote.get("remote_sha", "")[:10])
           EOF
           mkdir -p "$EUNOMIA_DATA_FOLDER"
@@ -186,7 +192,7 @@ jobs:
 
       - id: feasibility
         name: Feasibility Environment for the clinical prediction demo (parsnip, yardstick, mlr3)
-        if: steps.setup.outcome == 'success'
+        if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 30
         run: |
           python - <<'EOF'
