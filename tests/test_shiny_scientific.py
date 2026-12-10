@@ -72,16 +72,22 @@ def test_phenotyper_shiny_diagnostics(tmp_path):
     assert out["raw_counts_1_to_4"] > 0 and out["exported_counts_1_to_4"] == 0
 
 
-def test_cohortdiagnostics_diagnostics_explorer(tmp_path):
-    import os
-    _need("CohortDiagnostics", "CohortGenerator", "DatabaseConnector", "RSQLite")
-    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
-    if not os.path.isdir(java):
+def _need_java_and_gibleed():
+    """Skip unless the JDK and the GiBleed DuckDB file are available (one definition, shared
+    with the demo: shiny_apps.java_home / gibleed_duckdb)."""
+    d = _demo()
+    if not Path(d.java_home()).is_dir():
         pytest.skip("no JDK (JAVA_HOME) for DatabaseConnector")
-    gibleed = os.environ.get("OMB_GIBLEED_DUCKDB") or os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb")
-    if not os.path.exists(gibleed):
+    if not d.gibleed_duckdb().exists():
         pytest.skip("GiBleed DuckDB file not available (OMB_GIBLEED_DUCKDB)")
+
+
+def test_cohortdiagnostics_diagnostics_explorer(tmp_path):
+    _need("CohortDiagnostics", "CohortGenerator", "DatabaseConnector", "RSQLite")
+    _need_java_and_gibleed()
     out = _run_isolated("cohortdiagnostics", tmp_path)
+    cd = out["package_versions"]["CohortDiagnostics"]
+    assert cd["installed"] and cd["version"], cd               # the version that actually ran
     a = out["app"]
     assert a["bound_loopback_on_chosen_port"], a["listening"]   # the package's runApp honoured our options
     assert a["connected"] and a["lists_cohorts"], a
@@ -90,12 +96,8 @@ def test_cohortdiagnostics_diagnostics_explorer(tmp_path):
 
 
 def test_three_scientific_apps_run_simultaneously(tmp_path):
-    import os
     _need("OmopViewer", "PhenotypeR", "CohortDiagnostics", "CohortGenerator", "CohortCharacteristics")
-    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
-    gibleed = os.environ.get("OMB_GIBLEED_DUCKDB") or os.path.expanduser("~/.cache/omopbridge/perf/gibleed.duckdb")
-    if not (os.path.isdir(java) and os.path.exists(gibleed)):
-        pytest.skip("JDK or GiBleed DuckDB file not available")
+    _need_java_and_gibleed()
     out = _run_isolated("simultaneous", tmp_path)
     assert out["distinct_ports"] and out["distinct_processes"] and len(out["running"]) == 3
     assert all(b["connected"] and b["content"] for b in out["browser"].values()), out["browser"]

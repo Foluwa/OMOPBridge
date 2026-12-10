@@ -189,6 +189,39 @@ def phenotyper(workdir):
     return out
 
 
+def java_home():
+    """The JDK for DatabaseConnector: JAVA_HOME, else OMOPBridge's local Temurin 21."""
+    return os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+
+
+def gibleed_duckdb():
+    """The checksummed GiBleed DuckDB file: OMB_GIBLEED_DUCKDB, else the local performance cache."""
+    return Path(os.environ.get("OMB_GIBLEED_DUCKDB") or Path.home() / ".cache/omopbridge/perf/gibleed.duckdb")
+
+
+def package_provenance(library, package):
+    """Version and source of an installed package, read from its DESCRIPTION without loading it
+    (CohortDiagnostics would need Java just to load). A GitHub commit is reported only when the
+    installer recorded one (RemoteSha); it is never inferred from the version number."""
+    path = Path(library) / package / "DESCRIPTION"
+    if not path.exists():
+        return {"installed": False}
+    fields = {}
+    for line in path.read_text(errors="replace").splitlines():
+        if ":" in line and not line[:1].isspace():
+            k, v = line.split(":", 1)
+            fields[k] = v.strip()
+    out = {"installed": True, "version": fields.get("Version"), "built": fields.get("Built")}
+    if fields.get("RemoteType") == "github" and fields.get("RemoteSha"):
+        out["source"] = {"type": "github", "repository": f"{fields.get('RemoteUsername')}/{fields.get('RemoteRepo')}",
+                         "commit": fields["RemoteSha"], "recorded_by": "installer (RemoteSha in DESCRIPTION)"}
+    elif fields.get("Repository"):
+        out["source"] = {"type": "repository", "name": fields["Repository"]}
+    else:
+        out["source"] = {"type": "unknown", "note": "no source recorded in DESCRIPTION"}
+    return out
+
+
 def cohortdiagnostics(workdir, gibleed=None):
     """CohortDiagnostics: results generated in NATIVE R (cohortdiagnostics_results.R; the JVM
     cannot start in embedded R on macOS), merged into SQLite, then the package's own
@@ -197,8 +230,8 @@ def cohortdiagnostics(workdir, gibleed=None):
     from omopbridge import Environment, ShinyApp, import_package
     env = Environment("feasibility", isolated=False)
     Path(workdir).mkdir(parents=True, exist_ok=True)
-    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
-    src = Path(gibleed or os.environ.get("OMB_GIBLEED_DUCKDB") or Path.home() / ".cache/omopbridge/perf/gibleed.duckdb")
+    java = java_home()
+    src = Path(gibleed) if gibleed else gibleed_duckdb()
     db = Path(workdir) / "gibleed.duckdb"
     shutil.copy(src, db)                                       # never touch the checksummed original
     gen_env = dict(os.environ, JAVA_HOME=java, R_LIBS=str(env.library))
@@ -224,13 +257,14 @@ def cohortdiagnostics(workdir, gibleed=None):
                       "lists_cohorts": "Gastrointestinal hemorrhage" in got["text_before"],
                       "numbers": numbers(got["text_after"])}
     os.environ["JAVA_HOME"] = java                            # for the native comparison process
-    native = native_run(expr.replace("CohortDiagnostics::", "CohortDiagnostics::"), [env.library], actions, wait=12)
+    native = native_run(expr, [env.library], actions, wait=12)
     out["app"]["native_numbers"] = numbers(native["text_after"])
     out["app"]["equal_to_native"] = out["app"]["numbers"] == out["app"]["native_numbers"]
     shown = set(out["app"]["numbers"])
     out["app"]["sqlite_counts_shown"] = bool(counts) and all(
         str(n) in shown for _, e, s in counts for n in (e, s) if n is not None and n >= 5)
-    out["package_versions"] = {"CohortDiagnostics": "see environment", "shiny": import_package("shiny").version}
+    out["package_versions"] = {p: package_provenance(env.library, p) for p in ("CohortDiagnostics", "OhdsiShinyModules")}
+    out["package_versions"]["shiny"] = import_package("shiny").version
     return out
 
 
@@ -250,9 +284,9 @@ def simultaneous(workdir):
     ph.shinyDiagnostics(result=ph.phenotypeDiagnostics(cdm["cohorts"]), directory=str(work / "phenotyper"),
                         minCellCount=5, open=False)
     og.cdmDisconnect(cdm)
-    java = os.environ.get("JAVA_HOME") or os.path.expanduser("~/.local/share/omopbridge/java/temurin-21/Contents/Home")
+    java = java_home()
     db = work / "gibleed.duckdb"
-    shutil.copy(Path(os.environ.get("OMB_GIBLEED_DUCKDB") or Path.home() / ".cache/omopbridge/perf/gibleed.duckdb"), db)
+    shutil.copy(gibleed_duckdb(), db)
     g = subprocess.run(["Rscript", str(ROOT / "validation/demos/cohortdiagnostics_results.R"), str(db), str(work / "cd")],
                        capture_output=True, text=True, timeout=3600, env=dict(os.environ, JAVA_HOME=java, R_LIBS=str(env.library)))
     sqlite_path = [l for l in g.stdout.splitlines() if l.startswith("RESULT ")][-1].split(" ", 1)[1].strip()
