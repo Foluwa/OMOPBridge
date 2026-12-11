@@ -20,6 +20,28 @@ class Package:
     ``pkg['exact.name']`` resolves only the exact R name. Attributes defined on
     this class (``name``, ``version``, ``describe``...) take precedence over R
     exports of the same name: use ``pkg['version']`` for those.
+
+    ``import_package`` returns these; you do not create them.
+
+    Attributes
+    ----------
+    name : str
+        The R package.
+    version : str
+        The loaded version.
+    path : str
+        Where it is installed.
+
+    Examples
+    --------
+    >>> from omopbridge import import_package
+    >>> stats = import_package("stats")  # doctest: +SKIP
+    >>> stats.t_test([1, 2, 3, 4])  # R's t.test  # doctest: +SKIP
+    >>> stats["t.test"]([1, 2, 3, 4])  # doctest: +SKIP
+
+    For R's own documentation of a function:
+
+    >>> help(stats.t_test)  # doctest: +SKIP
     """
 
     def __init__(self, runtime: Any, name: str, lib_loc: Optional[List[str]] = None):
@@ -58,12 +80,33 @@ class Package:
         return [n for n in self._exports if self._is_function.get(n)]
 
     def aliases(self) -> Dict[str, str]:
-        """Unambiguous snake_case alias -> exact R name."""
+        """Unambiguous snake_case alias -> exact R name.
+
+        Returns
+        -------
+        dict of str to str
+        """
         return {a: names[0] for a, names in self._aliases.items()
                 if len(names) == 1 and a not in self._export_set}
 
     def resolve(self, name: str) -> str:
-        """Map an exact R name or a unique alias to the exact R name."""
+        """Map an exact R name or a unique alias to the exact R name.
+
+        Parameters
+        ----------
+        name : str
+
+        Returns
+        -------
+        str
+
+        Raises
+        ------
+        ExportNotFoundError
+            If the package exports no such name. Close matches are suggested.
+        AmbiguousNameError
+            If the alias matches more than one R name.
+        """
         if name in self._export_set:
             return name
         candidates = self._aliases.get(name, [])
@@ -78,7 +121,24 @@ class Package:
         raise ExportNotFoundError(f"R package {self.name!r} has no export {name!r}.{hint}")
 
     def describe(self, name: str) -> Dict[str, Any]:
-        """JSON-compatible metadata for an export (by exact name or alias)."""
+        """JSON-compatible metadata for an export (by exact name or alias).
+
+        Shorter than ``function_metadata``, and without R's documentation.
+
+        Parameters
+        ----------
+        name : str
+
+        Returns
+        -------
+        dict
+            For a function, its ``"parameters"`` among others.
+
+        Raises
+        ------
+        ExportNotFoundError, AmbiguousNameError
+            As in ``resolve``.
+        """
         exact = self.resolve(name)
         value = self._raw(exact)
         if not _is_function(value, self._runtime):
@@ -89,7 +149,13 @@ class Package:
         return introspection.describe_function(self, exact, value)
 
     def metadata(self) -> Dict[str, Any]:
-        """Package-level JSON-compatible metadata."""
+        """Package-level JSON-compatible metadata.
+
+        Returns
+        -------
+        dict
+            The package's name and version, and every export with its kind.
+        """
         functions = set(self.list_functions())
         return {
             "schema_version": introspection.SCHEMA_VERSION,
@@ -100,7 +166,32 @@ class Package:
         }
 
     def function_metadata(self, name: str, *, documentation: bool = True) -> Dict[str, Any]:
-        """Structured, provenance-labelled metadata for one function (schema 1.0)."""
+        """Structured, provenance-labelled metadata for one function (schema 1.0).
+
+        Parameters
+        ----------
+        name : str
+            Exact R name or alias.
+        documentation : bool, default True
+            Include text from the function's R help page.
+
+        Returns
+        -------
+        dict
+            Including ``"signature"``, ``"parameters"`` and ``"documentation"``.
+
+        Raises
+        ------
+        ExportNotFoundError
+            If there is no such export, or it is not a function.
+        AmbiguousNameError
+            If the alias matches more than one R name.
+
+        Notes
+        -----
+        ``required`` means "has no default". R evaluates arguments lazily, so a call that omits one
+        fails only if the function uses it.
+        """
         exact = self.resolve(name)
         value = self._raw(exact)
         if not _is_function(value, self._runtime):
@@ -108,7 +199,14 @@ class Package:
         return introspection.function_metadata(self, exact, value, documentation=documentation)
 
     def package_info(self) -> Dict[str, Any]:
-        """DESCRIPTION-derived package facts and installation provenance (reflection)."""
+        """DESCRIPTION-derived package facts and installation provenance (reflection).
+
+        Returns
+        -------
+        dict
+            Name, version, location, DESCRIPTION fields, where the package came from, and a check of its
+            dependencies. System requirements are reported, never claimed satisfied.
+        """
         from .environment import package_provenance, read_description
         desc = read_description(self.path) or {}
         keep = ("Title", "Description", "License", "Depends", "Imports", "LinkingTo", "Suggests",
@@ -130,8 +228,20 @@ class Package:
         """Complete JSON-compatible package metadata for external applications.
 
         Includes package facts and provenance, every export, and (``functions=True``)
-        :meth:`function_metadata` for every exported function. ``path`` also writes
-        the JSON (UTF-8) to that file.
+        ``function_metadata`` for every exported function.
+
+        Parameters
+        ----------
+        path : str or path, optional
+            Also write the JSON (UTF-8) to this file, replacing any there.
+        functions : bool, default True
+            Include every function's metadata.
+        documentation : bool, default True
+            Include text from the R help pages.
+
+        Returns
+        -------
+        dict
         """
         import json
         from . import __version__
@@ -161,7 +271,25 @@ class Package:
         return sorted(item.split(" (")[0] for item in items)
 
     def dataset(self, name: str, *, convert: str = "preserve") -> Any:
-        """Load a package dataset without attaching it anywhere."""
+        """Load a package dataset without attaching it anywhere.
+
+        Parameters
+        ----------
+        name : str
+            One of ``list_datasets``.
+        convert : {"auto", "preserve", "native", "numpy", "pandas"}, default "preserve"
+            How to return it; see ``RFunction.invoke``.
+
+        Returns
+        -------
+        object
+            By default an RObject.
+
+        Raises
+        ------
+        ExportNotFoundError
+            If the package has no such dataset.
+        """
         rt = self._runtime
         lib = rt.backend.null() if self._lib_loc is None else rt.strs(self._lib_loc)
         items = plain(rt.run("datasets", rt.strs([self.name]), lib)) or []
@@ -219,6 +347,25 @@ class RFunction:
     Positional and keyword arguments are converted centrally and passed to the
     original R function; omitted arguments stay omitted so R evaluates defaults.
     Keyword names may be exact R names or unique snake_case aliases.
+
+    You get these from a package (``dplyr.filter``). ``help(dplyr.filter)`` shows the function's
+    own R documentation.
+
+    Raises
+    ------
+    ArgumentError
+        When called with an argument the R function does not have.
+    AmbiguousNameError
+        When an alias matches more than one argument.
+    RExecutionError
+        When R signals an error.
+    KeyboardInterrupt
+        When Ctrl-C stops R (main thread only). Partial effects are not undone.
+
+    Warns
+    -----
+    RWarning
+        For each R warning, following R's ``options(warn=)``.
     """
 
     def __init__(self, package: Package, name: str, value: Any):
@@ -233,6 +380,7 @@ class RFunction:
 
     @property
     def r_name(self) -> str:
+        """The exact R name."""
         return self._name
 
     def __omopbridge_sexp__(self, rt: Any) -> Any:
@@ -261,6 +409,12 @@ class RFunction:
         return self._formals
 
     def describe(self) -> Dict[str, Any]:
+        """JSON-compatible metadata for this function; see ``Package.describe``.
+
+        Returns
+        -------
+        dict
+        """
         return self._package.describe(self._name)
 
     def __repr__(self) -> str:
@@ -324,8 +478,37 @@ class RFunction:
                convert: str = "auto") -> Any:
         """Call with explicit options kept apart from R arguments.
 
-        ``convert``: 'auto' (lossless plain values become Python, others RObject),
-        'preserve' (always RObject; NULL -> None), or 'native'/'numpy'/'pandas'.
+        Use it to choose the conversion, or to pass an R argument whose name Python does not allow.
+
+        Parameters
+        ----------
+        args : sequence, optional
+            Positional arguments.
+        kwargs : mapping, optional
+            Named arguments.
+        convert : {"auto", "preserve", "native", "numpy", "pandas"}, default "auto"
+            ``"auto"``: lossless plain values become Python, others RObject.
+            ``"preserve"``: always RObject (NULL becomes None).
+            The others convert as ``RObject.to_python`` does.
+
+        Returns
+        -------
+        object
+
+        Raises
+        ------
+        ValueError
+            For an unknown ``convert``.
+        ArgumentError, AmbiguousNameError, RExecutionError
+            As when calling the function.
+
+        Examples
+        --------
+        >>> from omopbridge import import_package, r
+        >>> base = import_package("base")  # doctest: +SKIP
+        >>> values = r.vector([1, 2, None], "double")  # doctest: +SKIP
+        >>> base.mean.invoke([values], {"na.rm": True})  # doctest: +SKIP
+        1.5
         """
         pairs = [("", a) for a in args] + self._match(kwargs or {})
         return invoke_r(self._package._runtime, self._package.name, self._name, None, pairs, convert)

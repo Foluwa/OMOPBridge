@@ -1,7 +1,7 @@
 """Generated files in an explicitly designated output directory.
 
 R packages write their own files (``ggsave``, ``saveWidget``, ``gtsave``, Quarto, ...);
-OMOPBridge does not render anything itself. :class:`OutputDirectory` only
+OMOPBridge does not render anything itself. ``OutputDirectory`` only
 
 - prepares the directory, when asked to (``create=True``);
 - hands out paths inside it that cannot escape it (no ``..``, no absolute paths, no symlinked
@@ -63,11 +63,39 @@ def _digest(path: Path) -> str:
 
 
 class OutputDirectory:
-    """An explicitly designated directory for generated files (see the module docstring).
+    """An explicitly designated directory for generated files.
 
-    ``create=True`` creates it (with parents) if missing; otherwise it must exist. Files
-    already present when it is opened are recorded and excluded from :meth:`manifest`
-    unless they change. Use :meth:`path` for every output so names stay inside it.
+    R packages write their own files. This hands out paths that stay inside one folder, and lists
+    what was produced. It never deletes, moves or overwrites anything itself. Use ``path`` for every
+    output so names stay inside it.
+
+    Parameters
+    ----------
+    path : str or path
+        The folder. Files already present when it is opened are recorded and excluded from
+        ``manifest`` unless they change.
+    create : bool, default False
+        Create it (with parents) if missing; otherwise it must exist.
+
+    Attributes
+    ----------
+    root : pathlib.Path
+        The folder's full path.
+
+    Raises
+    ------
+    FileNotFoundError
+        If it does not exist and ``create`` is False.
+    NotADirectoryError
+        If it is not a folder, or is a symlink to one.
+
+    Examples
+    --------
+    >>> from omopbridge import OutputDirectory
+    >>> out = OutputDirectory("outputs", create=True)  # doctest: +SKIP
+    >>> out.path("figures/plot.png")  # pass this to ggsave()  # doctest: +SKIP
+    >>> out.manifest()["files"]  # doctest: +SKIP
+    []
     """
 
     def __init__(self, path: PathLike, *, create: bool = False):
@@ -86,9 +114,27 @@ class OutputDirectory:
     def path(self, name: PathLike, *, overwrite: bool = False, create_parents: bool = True) -> str:
         """Absolute path (str, for R) of ``name`` inside the directory.
 
-        Refuses absolute names, ``..`` and symlinked components; refuses a name that already
-        exists unless ``overwrite=True`` (R functions overwrite silently, so this is the
-        place to decide). ``create_parents`` creates sub-directories inside the root only."""
+        Parameters
+        ----------
+        name : str or path
+            A relative name, e.g. ``"figures/plot.png"``.
+        overwrite : bool, default False
+            Allow a name that already exists. R functions overwrite silently, so this is the place to
+            decide.
+        create_parents : bool, default True
+            Create sub-directories, inside the root only.
+
+        Returns
+        -------
+        str
+
+        Raises
+        ------
+        ValueError
+            For an absolute name, ``..`` or a symlink.
+        FileExistsError
+            If the name exists and ``overwrite`` is False.
+        """
         rel = Path(name)
         if rel.is_absolute() or any(part in ("..", "") for part in rel.parts) or not rel.parts:
             raise ValueError(f"{str(name)!r}: use a relative name inside the output directory")
@@ -125,10 +171,20 @@ class OutputDirectory:
         return found
 
     def manifest(self, *, include_existing: bool = False) -> Dict[str, Any]:
-        """What was generated since the directory was opened: ``files`` (relative ``path``,
-        ``kind``, ``media_type``, ``bytes``, ``sha256``, ``status`` new/modified, and for HTML
-        the local ``assets`` it references), plus ``skipped`` symlinks. Pre-existing,
-        unchanged files are left out unless ``include_existing=True``. No absolute paths."""
+        """List what was generated since the directory was opened.
+
+        Parameters
+        ----------
+        include_existing : bool, default False
+            Also list pre-existing, unchanged files.
+
+        Returns
+        -------
+        dict
+            ``files`` (relative ``path``, ``kind``, ``media_type``, ``bytes``, ``sha256``, ``status``
+            new/modified, and for HTML the local ``assets`` it references), plus
+            ``skipped_symlinks``. No absolute paths.
+        """
         now = self._scan()
         files: List[Dict[str, Any]] = []
         for rel, stamp in sorted(now.items()):

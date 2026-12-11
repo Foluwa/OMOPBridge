@@ -78,11 +78,43 @@ def register_converter(*, python_type: Optional[type] = None, to_r: Optional[Cal
                        to_python: Optional[Callable] = None) -> Callable[[], None]:
     """Register a conversion rule and return a function that removes it.
 
-    ``register_converter(python_type=T, to_r=f)``: ``f(value)`` returns any value
-    the engine can convert (for example an RObject from ``r.vector``).
-    ``register_converter(r_class="cls", to_python=g)``: ``g(robject)`` is used by
-    ``RObject.to_python()`` (native mode) for objects inheriting from ``cls``.
-    User rules take precedence over built-in rules; the newest rule wins.
+    User rules take precedence over built-in rules; the newest rule wins. Give either the first
+    pair of parameters or the second.
+
+    Parameters
+    ----------
+    python_type : type, optional
+        A Python type to send to R.
+    to_r : callable, optional
+        ``f(value)`` returns any value OMOPBridge can convert (for example an RObject from
+        ``r.vector``).
+    r_class : str, optional
+        An R class to bring to Python.
+    to_python : callable, optional
+        ``g(robject)`` is used by ``RObject.to_python()`` (native mode) for objects inheriting from
+        ``r_class``.
+
+    Returns
+    -------
+    callable
+        Call it to remove the rule.
+
+    Raises
+    ------
+    TypeError
+        If the parameters are not one complete pair.
+
+    Notes
+    -----
+    Rules apply to embedded R in this process. An ``RSession`` refuses the values they cover, rather
+    than converting them differently.
+
+    Examples
+    --------
+    >>> from pathlib import PurePosixPath
+    >>> from omopbridge import register_converter
+    >>> remove = register_converter(python_type=PurePosixPath, to_r=str)
+    >>> remove()
     """
     if python_type is not None and callable(to_r) and r_class is None and to_python is None:
         entry = (python_type, to_r)

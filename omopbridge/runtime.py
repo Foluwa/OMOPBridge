@@ -532,9 +532,10 @@ class _Interruptible:
 class Runtime:
     """The embedded R runtime used by this Python process.
 
-    There is exactly one embedded R per process; obtain it with :func:`configure`.
+    There is exactly one embedded R per process; obtain it with ``configure``.
+    Most people never need it: ``import_package`` and ``r`` use it for you.
 
-    R is reached only through ``self.backend`` (an :class:`omopbridge.backend.RBackend`;
+    R is reached only through ``self.backend`` (an ``omopbridge.backend.RBackend``;
     the only production backend is rpy2, see ADR 0011).
 
     **Threading model.** R is single-threaded and rpy2 is not thread-safe.
@@ -549,8 +550,13 @@ class Runtime:
     work, use separate processes (multiprocessing with the 'spawn' start method).
 
     **Fork safety.** Do not fork after R has started. In a forked child, every R
-    interaction through this runtime raises :class:`RuntimeStateError`, and inherited
+    interaction through this runtime raises ``RuntimeStateError``, and inherited
     handles are never released from the child.
+
+    **Interrupting.** Ctrl-C stops R only during a call on the main thread, and only while
+    Python's default signal handler is in place; notebook cells that use ``await`` replace it.
+    Pressing it while R sleeps or waits in another thread can crash or lock up Python. Use
+    ``RSession`` for background work.
     """
 
     def __init__(self, r_home: Optional[str] = None, interactive: Optional[bool] = None) -> None:
@@ -615,14 +621,21 @@ class Runtime:
         Python ``logging`` warning prefixed with ``R callback write-console:``, which
         fragments normal progress messages.
 
-        * ``"stream"`` (default): R's output goes to ``sys.stdout`` and its error
-          stream goes to ``sys.stderr``, verbatim. In Jupyter these are the cell's
-          output and stderr areas.
-        * ``"rpy2"``: rpy2's default handlers (the ``logging`` behaviour above).
-
         Nothing is suppressed. Warnings and errors raised by calls are still turned
-        into :class:`RWarning` and :class:`RExecutionError`. The environment
-        variable ``OMOPBRIDGE_R_CONSOLE`` sets the initial mode.
+        into ``RWarning`` and ``RExecutionError``. The environment variable
+        ``OMOPBRIDGE_R_CONSOLE`` sets the initial mode.
+
+        Parameters
+        ----------
+        mode : {"stream", "rpy2"}, default "stream"
+            ``"stream"``: R's output goes to ``sys.stdout`` and its error stream goes to
+            ``sys.stderr``, verbatim. In Jupyter these are the cell's output and stderr areas.
+            ``"rpy2"``: rpy2's default handlers (the ``logging`` behaviour above).
+
+        Raises
+        ------
+        ValueError
+            For any other mode.
         """
         import sys
         if mode == "stream":
@@ -840,20 +853,23 @@ class Runtime:
     def import_package(self, name: str, *, lib_loc: Optional[Sequence[str]] = None,
                        version: Any = None, install: Any = False, verify: Any = False,
                        **source_options: Any):
-        """Load an installed R package namespace and return its :class:`Package` proxy.
+        """Load an installed R package and return its ``Package`` proxy.
 
-        ``version``: exact version or constraint the loaded package must satisfy.
-        ``install``: False/"never" (default), True/"if_missing" (install when no
-        installed copy satisfies the request), or "update" (reinstall explicitly).
-        Installation needs a target library (active Environment, ``lib=`` or
-        ``lib_loc[0]``) and accepts the source options of :func:`install_package`.
-        ``verify``: False (default), True, an R expression to run after loading (a smoke
-        test), or ``{"smoke": ..., "timeout": s, "shutdown_timeout": s}``. The package is
-        then first loaded in a fresh, isolated OMOPBridge process with the same R,
-        Environment and libraries; only if that succeeds is it loaded here. Otherwise
-        :class:`PackageVerificationError` reports an error, native crash, timeout or
-        shutdown hang. A pass shows the package *loads* (and the smoke test runs) in this
-        environment, not that every function works or is scientifically validated.
+        The same as ``omopbridge.import_package``, which describes the parameters and errors, without
+        ``environment``: this runtime's own is used.
+
+        Parameters
+        ----------
+        name : str
+            The R package.
+        lib_loc, version, install, verify
+            As in ``omopbridge.import_package``.
+        **source_options
+            Where to install from, as in ``install_package``.
+
+        Returns
+        -------
+        Package
         """
         from .environment import VersionSpec, install_package
         from .package import Package
@@ -1105,7 +1121,14 @@ class Runtime:
 
     # -- diagnostics ------------------------------------------------------------
     def info(self) -> Dict[str, Any]:
-        """Runtime details useful for bug reports and reproducibility records."""
+        """Runtime details useful for bug reports and reproducibility records.
+
+        Returns
+        -------
+        dict
+            Versions of Python, OMOPBridge, rpy2, R, NumPy and pandas; R's home, platform and library
+            paths; and the active Environment, if any. Paths can include your home folder.
+        """
         from importlib import import_module
         session = plain(self.run("session"))
         backend_info = self.backend.info()
@@ -1329,15 +1352,41 @@ def configure(*, r_home: Optional[str] = None, r_version: Any = None,
               environment: Any = None, interactive: Optional[bool] = None) -> Runtime:
     """Initialise (once) and return the process-wide embedded R runtime.
 
-    ``r_home`` / ``r_version`` (or an ``environment``'s) select an existing R
-    installation; they are validated in a subprocess *before* rpy2 starts R.
-    Once R runs, a different selection raises RuntimeStateError: embedded R
-    cannot be switched, so use a separate Python process.
+    Calling it is optional: R starts by itself when first needed. Use it first to choose which R
+    to run. Once R runs, a different selection raises an error: embedded R cannot be switched, so
+    use a separate Python process.
 
-    ``interactive``: R starts **non-interactive** by default, so R code that would wait for
-    a person's answer (``menu()``, install or directory-creation prompts) returns or fails
-    instead of blocking unattended work. ``interactive=True`` restores R's interactive mode;
-    like the R selection, it must be given before R starts.
+    Parameters
+    ----------
+    r_home : str, optional
+        The R installation to use. It is validated in a subprocess *before* rpy2 starts R.
+    r_version : str or VersionSpec, optional
+        A version the R must satisfy, e.g. ``"4.5.2"`` or ``">= 4.4"``.
+    environment : Environment, optional
+        An Environment to activate. Its R is used unless ``r_home`` or ``r_version`` is given.
+    interactive : bool, optional
+        R starts **non-interactive** by default, so R code that would wait for a person's answer
+        (``menu()``, install or directory-creation prompts) returns or fails instead of blocking
+        unattended work. ``True`` restores R's interactive mode; like the R selection, it must be
+        given before R starts.
+
+    Returns
+    -------
+    Runtime
+
+    Raises
+    ------
+    RuntimeSelectionError
+        If no suitable R is installed.
+    RuntimeUnavailableError
+        If R or rpy2 cannot start.
+    RuntimeStateError
+        If R already runs with a different selection.
+
+    Examples
+    --------
+    >>> import omopbridge
+    >>> runtime = omopbridge.configure(r_version=">= 4.0")  # doctest: +SKIP
     """
     global _RUNTIME
     from .environment import VersionSpec, r_installation, select_r
@@ -1369,7 +1418,13 @@ def configure(*, r_home: Optional[str] = None, r_version: Any = None,
 
 
 def diagnostics() -> Dict[str, Any]:
-    """Initialise R if needed and report Python, rpy2 and R environment details."""
+    """Report Python, rpy2 and R environment details, starting R if needed.
+
+    Returns
+    -------
+    dict
+        See ``Runtime.info``. Paths can include your home folder.
+    """
     return configure().info()
 
 
@@ -1378,12 +1433,69 @@ def import_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, versio
                    **source_options: Any):
     """Import an installed R package as a dynamic Python proxy.
 
-    ``version`` (exact or constraint) is checked before loading; ``install`` and
-    ``environment`` enable explicit installation; ``verify`` first loads the package in an
-    isolated probe process (see :meth:`Runtime.import_package`).
+    No wrapper or registry entry is needed: exports and signatures are discovered from the live R
+    namespace. Nothing is installed unless you ask.
 
-    No wrapper or registry entry is needed: exports and signatures are discovered
-    from the live R namespace. ``lib_loc`` restricts the search to those libraries.
+    Parameters
+    ----------
+    name : str
+        The R package.
+    lib_loc : sequence of str, optional
+        Search only these libraries. By default, R's own library path.
+    version : str or VersionSpec, optional
+        An exact version or constraint the package must satisfy, e.g. ``"1.0.0"`` or
+        ``">= 1.0, < 2"``. It is checked before loading.
+    install : bool or {"never", "if_missing", "update"}, default False
+        ``True`` or ``"if_missing"`` installs the package when no installed copy satisfies the
+        request; ``"update"`` reinstalls it. Either needs a target library: an active Environment,
+        ``lib=`` or ``lib_loc[0]``.
+    environment : Environment, optional
+        An Environment to activate first.
+    verify : bool, str or dict, default False
+        First load the package in a fresh, isolated process with the same R, Environment and
+        libraries; only if that succeeds is it loaded here. A string is an R expression to run after
+        loading (a smoke test), and a dict can set ``"smoke"``, ``"timeout"`` and
+        ``"shutdown_timeout"`` (seconds). A pass shows the package *loads* (and the smoke test runs)
+        in this environment, not that every function works or is scientifically validated.
+    **source_options
+        Where to install from, as in ``install_package``. Without ``install``, only ``source``,
+        ``repository``, ``ref`` and ``path`` are accepted, and a copy from elsewhere is refused.
+
+    Returns
+    -------
+    Package
+
+    Raises
+    ------
+    PackageNotFoundError
+        If the package is not installed.
+    PackageVersionError
+        If no installed copy satisfies ``version``, or it came from another source.
+    VersionConflictError
+        If another version is already loaded. One R holds one version of a package.
+    PackageDependencyError
+        If a required dependency is missing or incompatible.
+    PackageLoadError
+        If the package is installed but R cannot load it.
+    PackageVerificationError
+        If ``verify`` found an error, native crash, timeout or shutdown hang.
+    PackageInstallError
+        If installation failed or was refused.
+
+    Warns
+    -----
+    RWarning
+        For warnings R gives while loading, following R's ``options(warn=)``.
+
+    See Also
+    --------
+    RSession.import_package : the same, in an independent R process.
+
+    Examples
+    --------
+    >>> from omopbridge import import_package
+    >>> dplyr = import_package("dplyr")  # doctest: +SKIP
+    >>> help(dplyr.filter)  # doctest: +SKIP
     """
     return configure(environment=environment).import_package(
         name, lib_loc=lib_loc, version=version, install=install, verify=verify, **source_options)
@@ -1392,6 +1504,10 @@ def import_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, versio
 class R:
     """Explicit R helpers: typed vectors, NA, formulas, expressions and evaluation.
 
+    Use the ready-made ``omopbridge.r`` rather than creating one.
+
+    Warnings
+    --------
     ``r.expr`` and ``r.eval`` run R code and are trusted-code features: never
     pass untrusted input to them.
     """
@@ -1406,8 +1522,35 @@ class R:
         return missing
 
     def vector(self, values: Any, kind: str):
-        """Typed R vector; ``None`` elements become NA. Kinds: logical, integer, double,
-        character, complex, list, integer64 (exact 64-bit), date, datetime."""
+        """Make an R vector of a given type.
+
+        Needed only when the type matters: ordinary Python lists convert by themselves.
+
+        Parameters
+        ----------
+        values : list, tuple, range or a single value
+            ``None`` elements become NA.
+        kind : str
+            ``"logical"``, ``"integer"``, ``"double"``, ``"character"``, ``"complex"``, ``"list"``,
+            ``"integer64"`` (exact 64-bit), ``"date"`` or ``"datetime"``.
+
+        Returns
+        -------
+        RObject
+
+        Raises
+        ------
+        ConversionError
+            If a value does not fit the type.
+        IntegerOverflowError
+            If a whole number is too large for it.
+
+        Examples
+        --------
+        >>> from omopbridge import r
+        >>> r.vector([1, None, 3], "integer")  # doctest: +SKIP
+        >>> r.vector([2**60], "integer64")  # doctest: +SKIP
+        """
         from .conversion import vector
         from .objects import RObject
         rt = configure()
@@ -1416,7 +1559,23 @@ class R:
             return RObject(vector(vals, kind, rt), rt)
 
     def na(self, kind: str = "logical"):
-        """A typed missing value (NA), e.g. ``r.na('integer')``."""
+        """A typed missing value (NA), e.g. ``r.na('integer')``.
+
+        Parameters
+        ----------
+        kind : str, default "logical"
+            ``"logical"``, ``"integer"``, ``"double"``, ``"character"``, ``"complex"`` or
+            ``"integer64"``.
+
+        Returns
+        -------
+        RObject
+
+        Raises
+        ------
+        ValueError
+            For any other kind.
+        """
         if kind == "integer64":
             return self.vector([None], "integer64")
         if kind not in self._NA:
@@ -1424,25 +1583,70 @@ class R:
         return self.eval(self._NA[kind], convert="preserve")
 
     def formula(self, text: str):
-        """An R formula (environment: R global environment)."""
+        """An R formula (environment: R global environment).
+
+        Parameters
+        ----------
+        text : str
+            The formula, e.g. ``"weight ~ age"``.
+
+        Returns
+        -------
+        RObject
+
+        Examples
+        --------
+        >>> from omopbridge import import_package, r
+        >>> stats = import_package("stats")  # doctest: +SKIP
+        >>> stats.lm(r.formula("y ~ x"), data={"x": [1, 2, 3], "y": [2, 4, 7]})  # doctest: +SKIP
+        """
         from .objects import RObject
         rt = configure()
         return RObject(rt.run("formula", rt.strs([text])), rt)
 
     def expr(self, code: Any, **values: Any):
-        """An unevaluated R expression spliced into a call (non-standard/tidy evaluation),
-        e.g. ``dplyr.filter(df, r.expr("x > 1"))``.
+        """An unevaluated R expression spliced into a call (non-standard/tidy evaluation).
 
-        ``code`` is R source text, or an existing R language object (an ``RObject`` such as
-        a previous ``r.expr`` or ``r.eval("quote(...)", convert="preserve")``), so
-        expressions can be built once and reused.
+        Use it where an R function expects column names or code rather than values. Inspect an
+        expression with ``str(expr)``.
 
-        ``**values`` binds Python values safely: each is converted by OMOPBridge's
-        conversion policy and injected where the expression references it as ``!!name``
-        (rlang quasiquotation), never by string formatting. A bound value never shadows a
-        column of the same name: ``r.expr("cutoff == !!cutoff", cutoff=3)``. Bound
-        expressions compose: ``r.expr("!!a & !!b", a=expr1, b=expr2)``. Every bound value
-        must be referenced. Inspect an expression with ``str(expr)``."""
+        Parameters
+        ----------
+        code : str or RObject
+            R source text, or an existing R language object (such as a previous ``r.expr`` or
+            ``r.eval("quote(...)", convert="preserve")``), so expressions can be built once and reused.
+        **values
+            Python values to bind safely. Each is converted by OMOPBridge's conversion policy and
+            injected where the expression references it as ``!!name`` (rlang quasiquotation), never by
+            string formatting. A bound value never shadows a column of the same name:
+            ``r.expr("cutoff == !!cutoff", cutoff=3)``. Every bound value must be referenced.
+
+        Returns
+        -------
+        RObject
+
+        Raises
+        ------
+        TypeError
+            If ``code`` is neither text nor an R object.
+        RExecutionError
+            If it is not valid R, or a ``!!name`` has no value.
+
+        Warnings
+        --------
+        The text is R code. Never build it from untrusted input: bind values instead.
+
+        Examples
+        --------
+        >>> from omopbridge import import_package, r
+        >>> dplyr = import_package("dplyr")  # doctest: +SKIP
+        >>> cars = import_package("datasets").dataset("cars")  # doctest: +SKIP
+        >>> dplyr.filter(cars, r.expr("speed > !!limit", limit=20))  # doctest: +SKIP
+
+        Bound expressions compose:
+
+        >>> r.expr("!!a & !!b", a=r.expr("x > 1"), b=r.expr("y > 1"))  # doctest: +SKIP
+        """
         from .conversion import to_r
         from .objects import RObject
         rt = configure()
@@ -1458,7 +1662,42 @@ class R:
             return RObject(lang, rt, expression=True)
 
     def eval(self, text: str, *, convert: str = "auto"):
-        """Evaluate trusted R code in the global environment."""
+        """Evaluate trusted R code in the global environment.
+
+        Parameters
+        ----------
+        text : str
+            R code.
+        convert : {"auto", "preserve", "native", "numpy", "pandas"}, default "auto"
+            How to return the result; see ``RFunction.invoke``.
+
+        Returns
+        -------
+        object
+            The value of the last expression.
+
+        Raises
+        ------
+        RExecutionError
+            If R signals an error, with R's message, call and condition classes.
+        KeyboardInterrupt
+            If Ctrl-C stops R (main thread only). Partial effects are not undone.
+
+        Warns
+        -----
+        RWarning
+            For each R warning, following R's ``options(warn=)``.
+
+        Warnings
+        --------
+        This runs any R code it is given. Never pass it untrusted input.
+
+        Examples
+        --------
+        >>> from omopbridge import r
+        >>> r.eval("mean(c(1, 2, 3))")  # doctest: +SKIP
+        2.0
+        """
         from .package import _convert_result
         rt = configure()
         with rt.session():   # conversion reads R memory: keep it under the lock

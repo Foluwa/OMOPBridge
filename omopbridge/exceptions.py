@@ -1,6 +1,6 @@
 """Typed OMOPBridge errors.
 
-Every error derives from :class:`OMOPBridgeError` and from the closest built-in
+Every error derives from ``OMOPBridgeError`` and from the closest built-in
 exception, so callers can catch either (for example ``ImportError`` for a missing
 R package or ``OverflowError`` for an unrepresentable integer).
 """
@@ -18,7 +18,10 @@ class RuntimeUnavailableError(OMOPBridgeError, RuntimeError):
 
 
 class RuntimeStateError(OMOPBridgeError, RuntimeError):
-    """The embedded R runtime cannot be used in the current process state."""
+    """The embedded R runtime cannot be used in the current process state.
+
+    Raised, for example, in a forked copy of a process that has already started R, or when R is
+    reconfigured after it has started."""
 
 
 class RuntimeSelectionError(RuntimeUnavailableError):
@@ -32,12 +35,30 @@ class PackageNotFoundError(OMOPBridgeError, ImportError):
 class PackageLoadError(OMOPBridgeError, ImportError):
     """The R package is installed but its namespace failed to load.
 
-    Attributes, where known: ``r_message``, ``r_classes`` (the R condition classes) and
-    ``r_call``; ``dependency`` and ``dependency_path`` (requested package -> ... -> the
-    failing dependency); ``issues`` (one dict per dependency problem); ``system_requirements``
-    (declared, *not* checked: ``{package: text}``); ``confirmed_cause``, ``suspected_causes``
-    and ``suggestion``. A confirmed cause comes from R itself; a suspected cause is only
-    consistent with the failure (e.g. an unchecked system requirement)."""
+    A confirmed cause comes from R itself. A suspected cause is only consistent with the
+    failure, such as a system requirement that OMOPBridge cannot check.
+
+    Attributes
+    ----------
+    name : str or None
+        The R package.
+    r_message, r_call : str
+        R's own message, and the R call that failed; empty if unknown.
+    r_classes : tuple of str
+        The R condition classes.
+    dependency : str or None
+        The dependency that failed, if it was not the package itself.
+    dependency_path : tuple of str
+        From the requested package to the failing dependency.
+    issues : tuple of dict
+        One entry per dependency problem.
+    system_requirements : dict
+        Declared system requirements, as ``{package: text}``. They are *not* checked.
+    confirmed_cause : str
+    suspected_causes : tuple of str
+    suggestion : str
+        What to try next.
+    """
 
     def __init__(self, message: str, *, name: Optional[str] = None, r_message: str = "",
                  r_classes: Sequence[str] = (), r_call: str = "", dependency: Optional[str] = None,
@@ -59,18 +80,34 @@ class PackageLoadError(OMOPBridgeError, ImportError):
 
 class PackageDependencyError(PackageLoadError):
     """A required dependency of the R package is missing or has an incompatible version
-    (detected before loading), or the package needs a newer R."""
+    (detected before loading), or the package needs a newer R.
+
+    The details are in ``issues`` and ``dependency_path``; see ``PackageLoadError``."""
 
 
 class PackageVerificationError(PackageLoadError):
     """``import_package(..., verify=...)``: loading the package in an isolated probe process
     failed, so it was **not** loaded into this runtime.
 
-    ``outcome`` is ``"error"`` (an ordinary R or Python error), ``"crashed"`` (the process
-    was killed by a signal, e.g. a native crash), ``"timeout"`` or ``"shutdown_hang"`` (the
-    package loaded, but the process could not exit). ``signal``, ``exit_code`` and
-    ``stderr_tail`` (redacted) describe the probe process; ``crash_reports`` summarises any
-    native crash report files it wrote (e.g. JVM ``hs_err_pid*.log``)."""
+    Attributes
+    ----------
+    outcome : str
+        ``"error"`` (an ordinary R or Python error), ``"crashed"`` (the process was killed by a
+        signal, e.g. a native crash), ``"timeout"`` or ``"shutdown_hang"`` (the package loaded,
+        but the process could not exit).
+    signal : str or None
+        The signal that ended the probe process.
+    exit_code : int or None
+        The probe's exit code.
+    stderr_tail : str
+        The end of the probe's error output, redacted.
+    crash_reports : tuple of str
+        Summaries of native crash reports it wrote, e.g. JVM ``hs_err_pid*.log``.
+
+    See Also
+    --------
+    PackageLoadError : the attributes shared by all loading errors.
+    """
 
     def __init__(self, message: str, *, outcome: str, signal: Optional[str] = None,
                  exit_code: Optional[int] = None, stderr_tail: str = "",
@@ -119,11 +156,32 @@ class IntegerOverflowError(ConversionError, OverflowError):
 
 
 class InvalidHandleError(OMOPBridgeError, ValueError):
-    """An R object handle does not belong to the active runtime."""
+    """An R object handle does not belong to the active runtime.
+
+    R objects stay in the runtime that made them: the embedded R, or one
+    ``omopbridge.RSession``. Convert an object explicitly to use its values elsewhere."""
 
 
 class RExecutionError(OMOPBridgeError, RuntimeError):
-    """R signalled an error. The original R condition message is preserved."""
+    """R signalled an error. The original R condition message is preserved.
+
+    The same error is raised by package functions, R functions and ``r.eval``, embedded and in an
+    ``omopbridge.RSession``. Warnings R gave before the error are still issued as
+    ``RWarning``.
+
+    Attributes
+    ----------
+    r_message : str
+        R's own message.
+    r_call : str
+        The R call that failed, or ``""``.
+    r_classes : tuple of str
+        The R condition classes, e.g. ``("rlang_error", "error", "condition")``.
+    function : str or None
+        The R function called from Python, if there was one.
+    r_cause : dict or None
+        The parent condition (rlang's ``parent``), as ``{"message": ..., "classes": [...]}``.
+    """
 
     def __init__(self, message: str, *, r_message: str = "", r_call: str = "",
                  r_classes: Sequence[str] = (), function: Optional[str] = None,
@@ -138,10 +196,17 @@ class RExecutionError(OMOPBridgeError, RuntimeError):
 
 
 class RWarning(UserWarning):
-    """Warning category for R warnings raised during a call.
+    """Warning category for R warnings raised during a call, or while a package loads.
 
-    Instances carry ``r_classes``: the R condition classes (e.g.
-    ``lifecycle_warning_deprecated``), so warnings can be told apart by R class."""
+    R's own ``options(warn=)`` is respected: warnings hidden in R are not shown, and
+    ``options(warn = 2)`` turns them into errors. Python's ``warnings`` filters apply too.
+
+    Attributes
+    ----------
+    r_classes : tuple of str
+        The R condition classes (e.g. ``lifecycle_warning_deprecated``), so warnings can be told
+        apart by R class.
+    """
 
     def __init__(self, message: str = "", r_classes: Sequence[str] = ()):
         super().__init__(message)
@@ -157,19 +222,32 @@ class CompatibilityWarning(UserWarning):
 
 
 class RSessionError(OMOPBridgeError, RuntimeError):
-    """A failure of an :class:`~omopbridge.RSession` itself, not of the R code it ran.
+    """A failure of an ``omopbridge.RSession`` itself, not of the R code it ran.
 
-    Attributes:
-    - ``stage``: ``"startup"`` or ``"call"``.
-    - ``cause``: what was *observed*. One of ``startup_timeout``, ``environment_mismatch``,
-      ``process_exit``, ``call_timeout``, ``stopped``, ``interrupted``, ``protocol``,
-      ``transfer``, ``remote_exception`` or ``unsupported``.
-    - ``exit_code`` and ``signal``: the process exit status, if it ended. A ``SIGKILL`` is
-      reported as such; its sender, e.g. an out-of-memory killer, is not inferred.
-    - ``log_tail``: the end of the redacted session log.
-    - ``cleanup_ok``: whether the session's process group was confirmed gone.
-    - ``remote_type`` and ``remote_traceback``: for an exception type that is not rebuilt
-      locally, its qualified name and the child's traceback, as text.
+    Attributes
+    ----------
+    stage : str
+        ``"startup"`` or ``"call"``.
+    cause : str
+        What was *observed*. One of ``startup_timeout``, ``environment_mismatch``,
+        ``process_exit``, ``call_timeout``, ``stopped``, ``interrupted``, ``protocol``,
+        ``transfer``, ``remote_exception`` or ``unsupported``.
+    exit_code : int or None
+    signal : str or None
+        The process exit status, if it ended. A ``SIGKILL`` is reported as such; its sender,
+        e.g. an out-of-memory killer, is not inferred.
+    log_tail : str
+        The end of the redacted session log.
+    cleanup_ok : bool or None
+        Whether the session's process group was confirmed gone.
+    remote_type, remote_traceback : str or None
+        For an exception type that is not rebuilt locally, its qualified name and the child's
+        traceback, as text.
+
+    Notes
+    -----
+    When a session ends during database work, the server may continue the query until it
+    notices. Interrupted work is not rolled back.
     """
 
     def __init__(self, message: str, *, stage: str = "call", cause: str = "",

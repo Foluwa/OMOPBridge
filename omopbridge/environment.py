@@ -45,7 +45,26 @@ def parse_version(text: str) -> Tuple[int, ...]:
 
 
 class VersionSpec:
-    """An R-compatible version constraint: "2.8.1" (exact) or ">= 2.8, < 3"."""
+    """An R-compatible version constraint: "2.8.1" (exact) or ">= 2.8, < 3".
+
+    Functions that take a version also accept the text itself.
+
+    Parameters
+    ----------
+    text : str
+        Versions with ``==``, ``!=``, ``>=``, ``<=``, ``>`` or ``<``, separated by commas.
+
+    Raises
+    ------
+    ValueError
+        If the text is not a valid constraint.
+
+    Examples
+    --------
+    >>> from omopbridge import VersionSpec
+    >>> VersionSpec(">= 2.8, < 3").satisfied_by("2.9.1")
+    True
+    """
 
     def __init__(self, text: str):
         self.text = str(text).strip()
@@ -66,11 +85,22 @@ class VersionSpec:
 
     @property
     def exact(self) -> Optional[str]:
+        """The version, if the constraint is one exact version; otherwise None."""
         if len(self.clauses) == 1 and self.clauses[0][0] == "==":
             return self.clauses[0][2]
         return None
 
     def satisfied_by(self, version: str) -> bool:
+        """Whether a version meets the constraint.
+
+        Parameters
+        ----------
+        version : str
+
+        Returns
+        -------
+        bool
+        """
         v = parse_version(version)
         checks = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, ">=": lambda a, b: a >= b,
                   "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, "<": lambda a, b: a < b}
@@ -322,7 +352,26 @@ cat(.omb_kv_out(info), sep = "\n")
 
 @dataclass(frozen=True)
 class RInstallation:
-    """An R installation discovered on disk (queried in a subprocess, not embedded)."""
+    """An R installation discovered on disk (queried in a subprocess, not embedded).
+
+    You get these from ``find_r_installations`` and similar functions.
+
+    Attributes
+    ----------
+    home : str
+        R's home folder.
+    version, platform : str
+    rscript : str
+        Its ``Rscript`` program.
+    system_library : str
+        The library holding R's own packages.
+    lib_paths : tuple of str
+        Where R looks for packages by default.
+    user_library : str
+        The user's own library, or ``""``.
+    tools : dict of str to str
+        Related tools and packages found, such as installers.
+    """
 
     home: str
     version: str
@@ -335,17 +384,21 @@ class RInstallation:
 
     @property
     def minor(self) -> str:
+        """The version without its last part, e.g. ``'4.5'``."""
         return ".".join(self.version.split(".")[:2])
 
     @property
     def arch(self) -> str:
+        """The processor type, e.g. ``'aarch64'``."""
         return self.platform.split("-")[0]
 
     @property
     def compatible_with_python(self) -> bool:
+        """True if this R and this Python are for the same processor type."""
         return _same_arch(self.arch, platform.machine())
 
     def to_dict(self) -> Dict[str, Any]:
+        """All of this as a dictionary. Paths can include your home folder."""
         out = asdict(self)
         out.update(minor=self.minor, arch=self.arch,
                    compatible_with_python=self.compatible_with_python)
@@ -412,7 +465,21 @@ def _query_installation(home: str) -> RInstallation:
 
 
 def r_installation(r_home: PathLike) -> RInstallation:
-    """Describe the R installation at ``r_home`` (validated by starting it)."""
+    """Describe the R installation at ``r_home`` (validated by starting it).
+
+    Parameters
+    ----------
+    r_home : str or path
+
+    Returns
+    -------
+    RInstallation
+
+    Raises
+    ------
+    RuntimeSelectionError
+        If there is no working R there.
+    """
     return _query_installation(os.path.realpath(os.fspath(r_home)))
 
 
@@ -434,7 +501,20 @@ def default_r_home() -> Optional[str]:
 
 
 def find_r_installations() -> List[RInstallation]:
-    """Discover R installations: R_HOME/PATH first, then standard locations."""
+    """Discover R installations: R_HOME/PATH first, then standard locations.
+
+    Each is started briefly, in a separate process, to check it. R installations that do not work are
+    left out.
+
+    Returns
+    -------
+    list of RInstallation
+
+    Examples
+    --------
+    >>> from omopbridge import find_r_installations
+    >>> [(i.version, i.compatible_with_python) for i in find_r_installations()]  # doctest: +SKIP
+    """
     candidates: List[str] = []
     default = default_r_home()
     if default:
@@ -462,7 +542,22 @@ def select_r(r_home: Optional[PathLike] = None,
              r_version: Union[None, str, VersionSpec] = None) -> Optional[RInstallation]:
     """Validate an explicit R selection before the embedded runtime starts.
 
-    Returns None when nothing was requested (rpy2's default discovery applies).
+    Most people need ``configure``, which calls this and then starts R.
+
+    Parameters
+    ----------
+    r_home : str or path, optional
+    r_version : str or VersionSpec, optional
+
+    Returns
+    -------
+    RInstallation or None
+        None when nothing was requested (rpy2's default discovery applies).
+
+    Raises
+    ------
+    RuntimeSelectionError
+        If no suitable R is found, or it does not match this Python's processor type.
     """
     spec = _spec(r_version)
     if r_home is None and spec is None:
@@ -848,7 +943,26 @@ local({
 
 @dataclass
 class InstallResult:
-    """Outcome of an explicit installation (JSON-compatible via ``to_dict``)."""
+    """Outcome of an explicit installation (JSON-compatible via ``to_dict``).
+
+    Attributes
+    ----------
+    package, version, library, source : str
+    status : str
+        ``"installed"`` or ``"already-installed"``.
+    backend : str
+        The R tool that installed it, e.g. ``"remotes"``.
+    r_home : str
+    remote : dict
+        Where it came from, e.g. the Git commit.
+    added : dict
+        Packages newly installed, with their versions.
+    changed : dict
+        Packages whose version changed, as ``(old, new)``.
+    warnings : list of str
+    log : str
+        The end of R's output, redacted.
+    """
 
     package: str
     version: str
@@ -864,6 +978,7 @@ class InstallResult:
     log: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
+        """All of this as a dictionary."""
         return asdict(self)
 
 
@@ -928,15 +1043,71 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
                     auth: str = "auto", timeout: float = 3600.0) -> InstallResult:
     """Explicitly install an R package into an isolated library, in a separate R process.
 
-    Sources: ``cran`` (default), ``repository`` (custom CRAN-like ``repos``),
-    ``r-universe`` (``repository='owner'``), ``github``/``gitlab``
-    (``repository='owner/repo'``, ``ref`` branch/tag/commit, ``subdir``, ``host``),
-    ``bioconductor``, ``local`` (``path`` to a source directory or .tar.gz).
-    ``version`` is an exact version or constraint and is verified after installation.
     An existing copy in the target library is only replaced with ``update=True``;
     dependencies already present are never upgraded. System libraries are refused.
-    Credentials are read by R itself (GITHUB_PAT/GITLAB_PAT, gitcreds) and never
-    passed through or logged; ``auth="none"`` installs public repositories anonymously.
+
+    Parameters
+    ----------
+    name : str, optional
+        The R package. Not needed for GitHub, GitLab or local sources, which tell us.
+    source : str, optional
+        ``"cran"`` (default), ``"repository"`` (a CRAN-like repository in ``repos``),
+        ``"r-universe"``, ``"github"``, ``"gitlab"``, ``"git"``, ``"bioconductor"`` or ``"local"``.
+    version : str or VersionSpec, optional
+        An exact version or constraint, verified after installation.
+    repository : str, optional
+        ``"owner/repo"`` for GitHub and GitLab, ``"owner"`` for r-universe, or a URL for ``"git"``.
+    ref : str, optional
+        A Git branch, tag or commit.
+    path : str or path, optional
+        A local source directory or .tar.gz.
+    subdir : str, optional
+        The package's folder within a Git repository.
+    repos : str, list or dict, optional
+        Package repository URLs.
+    host : str, optional
+        The GitHub or GitLab server, if not the public one.
+    lib : str or path, optional
+        The library to install into. One of ``lib``, ``environment`` or an active Environment is
+        needed.
+    environment : Environment, optional
+        Install into this Environment.
+    backend : {"auto", "utils", "remotes", "pak", "BiocManager"}, default "auto"
+        The R tool to install with.
+    dependencies : bool, default True
+        Also install missing dependencies.
+    update : bool, default False
+        Replace a copy already in the library.
+    isolated : bool, optional
+        Ignore the user's own R library while installing. By default, as the Environment does.
+    r_home : str or path, optional
+        The R to install for.
+    auth : {"auto", "none"}, default "auto"
+        Credentials are read by R itself (GITHUB_PAT/GITLAB_PAT, gitcreds) and never passed through
+        or logged; ``"none"`` installs public repositories anonymously.
+    timeout : float, default 3600
+        Seconds before giving up.
+
+    Returns
+    -------
+    InstallResult
+
+    Raises
+    ------
+    PackageInstallError
+        If it failed, was refused, or a different copy is already installed.
+    PackageVersionError
+        If the source offers no matching version.
+    VersionConflictError
+        If the package is already loaded in this process.
+    ValueError
+        For options that do not fit together.
+
+    Examples
+    --------
+    >>> from omopbridge import Environment, install_package
+    >>> study = Environment("my-study")  # doctest: +SKIP
+    >>> install_package("praise", version="1.0.0", environment=study)  # doctest: +SKIP
     """
     if auth not in ("auto", "none"):
         raise ValueError("auth must be 'auto' (R's configured credentials) or 'none'")
@@ -1233,6 +1404,44 @@ def lock(library: Union[PathLike, "Environment"], path: Optional[PathLike] = Non
     verdict per package. Packages whose origin cannot be established are marked
     ``verified: false`` and are refused at restore time unless explicitly allowed.
     Credentials are never written: token-like keys are dropped and URLs redacted.
+
+    Parameters
+    ----------
+    library : Environment, str or path
+        What to record.
+    path : str or path, optional
+        Where to write the lockfile, replacing any there.
+    packages : sequence of str, optional
+        Record only these. By default, every package in the library.
+    repos : str, list or dict, optional
+        Package repository URLs to record.
+    r_home : str or path, optional
+    timeout : float, default 600
+        Seconds before giving up.
+
+    Returns
+    -------
+    dict
+        The lockfile's contents. ``"unverified"`` lists packages of unknown origin.
+
+    Raises
+    ------
+    PackageInstallError
+        If the library is missing or empty, or renv fails.
+
+    Notes
+    -----
+    A lockfile records R packages. It does not install R, Java or system libraries. It also records
+    the library's location on your computer.
+
+    See Also
+    --------
+    restore : rebuild a library from a lockfile.
+
+    Examples
+    --------
+    >>> from omopbridge import Environment, lock
+    >>> lock(Environment("my-study"), "study.lock.json")  # doctest: +SKIP
     """
     import datetime
     import json
@@ -1286,7 +1495,18 @@ def _protected_libraries(inst: RInstallation) -> List[str]:
 
 @dataclass
 class RestoreResult:
-    """Outcome of :func:`restore`; every package was verified against the lockfile."""
+    """Outcome of ``restore``; every package was verified against the lockfile.
+
+    Attributes
+    ----------
+    library : str
+    packages : dict of str to str
+        Each package's version.
+    verified : dict of str to str
+        How each was checked: its version, Git commit or sha256.
+    log : str
+        The end of R's output.
+    """
 
     library: str
     packages: Dict[str, str]
@@ -1294,6 +1514,7 @@ class RestoreResult:
     log: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
+        """All of this as a dictionary."""
         return asdict(self)
 
 
@@ -1303,13 +1524,46 @@ def restore(lockfile: Union[PathLike, Dict[str, Any]], library: Union[PathLike, 
             timeout: float = 3600.0) -> RestoreResult:
     """Restore a lockfile into an isolated library and verify the result exactly.
 
-    The target must not be R's system library or any library R uses by default
-    (user/site libraries). Versions and Git commits are checked after renv has
-    finished: any difference raises :class:`PackageVersionError`, so a version or
-    commit is never substituted silently. Local packages are rebuilt only from a
-    source whose sha256 matches the lock (``local_sources`` may point to a moved
-    copy). Packages of unverifiable origin are refused unless ``allow_unverified``.
-    ``repos`` overrides repository URLs by name (e.g. ``{"CRAN": mirror}``).
+    Versions and Git commits are checked after renv has finished: any difference raises an error,
+    so a version or commit is never substituted silently. Local packages are rebuilt only from a
+    source whose sha256 matches the lock.
+
+    Parameters
+    ----------
+    lockfile : str, path or dict
+    library : Environment, str or path
+        Where to install. It must not be R's system library or any library R uses by default
+        (user/site libraries).
+    repos : dict, str or list, optional
+        A dict overrides repository URLs by name (e.g. ``{"CRAN": mirror}``); others are added.
+    local_sources : dict of str to path, optional
+        Where to find packages that came from your computer, if they have moved.
+    allow_unverified : bool, default False
+        Accept packages whose origin was not recorded, or local ones with no valid checksum.
+    r_home : str or path, optional
+    timeout : float, default 3600
+        Seconds before giving up.
+
+    Returns
+    -------
+    RestoreResult
+
+    Raises
+    ------
+    PackageInstallError
+        If the lockfile is not usable, the target is protected, or a package cannot be installed.
+    PackageVersionError
+        If the result does not match the lockfile exactly.
+
+    Warns
+    -----
+    RWarning
+        If the lockfile was made with another R version or processor type.
+
+    Examples
+    --------
+    >>> from omopbridge import Environment, restore
+    >>> restore("study.lock.json", Environment("my-study-copy"))  # doctest: +SKIP
     """
     import json
     import warnings
@@ -1451,10 +1705,49 @@ class Environment:
     """A named, isolated R package library bound to an R installation.
 
     The library lives at ``<path>/library/R-<major.minor>-<arch>`` because compiled
-    packages are specific to an R minor version and architecture. ``isolated=True``
-    hides the user's R library: only this library and R's system library are visible.
-    Activate it before importing packages (``env.activate()`` or
-    ``import_package(..., environment=env)``); one R installation per process.
+    packages are specific to an R minor version and architecture. Activate it before importing
+    packages (``env.activate()`` or ``import_package(..., environment=env)``); one R installation
+    per process.
+
+    Parameters
+    ----------
+    name : str, optional
+        Give a name, a path or both. A name alone is kept under ``$OMOPBRIDGE_HOME/environments``
+        (``~/.omopbridge/environments`` by default).
+    path : str or path, optional
+        Where to keep it.
+    r_home : str or path, optional
+        The R installation to use.
+    r_version : str or VersionSpec, optional
+        A version the R must satisfy.
+    isolated : bool, default True
+        Hide the user's R library: only this library and R's system library are visible.
+    repos : str, list or dict, optional
+        Package repositories to install from.
+
+    Attributes
+    ----------
+    name : str
+    path : pathlib.Path
+    isolated : bool
+    repos : tuple of str
+
+    Raises
+    ------
+    ValueError
+        If neither ``name`` nor ``path`` is given.
+
+    Notes
+    -----
+    Creating an Environment installs nothing, and packages already loaded stay loaded when you
+    activate one.
+
+    Examples
+    --------
+    >>> from omopbridge import Environment
+    >>> study = Environment("my-study")  # doctest: +SKIP
+    >>> study.install("praise")  # doctest: +SKIP
+    >>> praise = study.import_package("praise")  # doctest: +SKIP
     """
 
     def __init__(self, name: Optional[str] = None, *, path: Optional[PathLike] = None,
@@ -1472,7 +1765,7 @@ class Environment:
 
     @property
     def r(self) -> RInstallation:
-        """The R installation this environment uses (validated)."""
+        """The R installation this environment uses. Reading it can start R briefly, to check it."""
         if self._r is None:
             selected = select_r(self.r_home, self.r_version)
             if selected is None:
@@ -1485,42 +1778,124 @@ class Environment:
 
     @property
     def library(self) -> Path:
+        """The folder holding its packages. Reading it creates the folder if needed."""
         lib = self.path / "library" / f"R-{self.r.minor}-{self.r.arch}"
         lib.mkdir(parents=True, exist_ok=True)
         return lib
 
     def install(self, name: Optional[str] = None, **options: Any) -> InstallResult:
-        """Install into this environment's library (see :func:`install_package`)."""
+        """Install into this environment's library.
+
+        Parameters
+        ----------
+        name : str, optional
+            The R package.
+        **options
+            As in ``install_package``.
+
+        Returns
+        -------
+        InstallResult
+        """
         return install_package(name, environment=self, **options)
 
     def installed(self) -> Dict[str, str]:
+        """The packages in this environment, with their versions.
+
+        Returns
+        -------
+        dict of str to str
+        """
         return installed_packages(self.library)
 
     def lock(self, path: Optional[PathLike] = None, **options: Any) -> Dict[str, Any]:
-        """Write/return a lockfile for this environment (see :func:`lock`)."""
+        """Write/return a lockfile for this environment.
+
+        Parameters
+        ----------
+        path : str or path, optional
+            Where to write it.
+        **options
+            As in ``lock``.
+
+        Returns
+        -------
+        dict
+        """
         return lock(self, path, **options)
 
     def restore(self, lockfile: Union[PathLike, Dict[str, Any]], **options: Any) -> "RestoreResult":
-        """Restore a lockfile into this environment's library (see :func:`restore`)."""
+        """Restore a lockfile into this environment's library.
+
+        Parameters
+        ----------
+        lockfile : str, path or dict
+        **options
+            As in ``restore``.
+
+        Returns
+        -------
+        RestoreResult
+        """
         return restore(lockfile, self, **options)
 
     def activate(self):
-        """Start (or join) the embedded runtime with this R and library. Returns the Runtime."""
+        """Start (or join) the embedded runtime with this R and library.
+
+        Returns
+        -------
+        Runtime
+
+        Raises
+        ------
+        RuntimeStateError
+            If this process already runs a different R.
+        """
         from .runtime import configure
         return configure(environment=self)
 
     def import_package(self, name: str, **options: Any):
+        """Activate this environment and import a package from it.
+
+        Parameters
+        ----------
+        name : str
+            The R package.
+        **options
+            As in ``omopbridge.import_package``.
+
+        Returns
+        -------
+        Package
+        """
         from .runtime import import_package
         return import_package(name, environment=self, **options)
 
     def info(self) -> Dict[str, Any]:
+        """This environment's settings and packages.
+
+        Returns
+        -------
+        dict
+            Paths can include your home folder.
+        """
         return {"name": self.name, "path": str(self.path), "library": str(self.library),
                 "isolated": self.isolated, "r_home": self.r.home, "r_version": self.r.version,
                 "repos": [redact(r) for r in self.repos], "packages": self.installed()}
 
     @staticmethod
     def list(root: Optional[PathLike] = None) -> List[str]:
-        """Names of environments under ``root`` (default ``$OMOPBRIDGE_HOME/environments``)."""
+        """Names of existing environments.
+
+        Parameters
+        ----------
+        root : str or path, optional
+            Where to look. By default, ``$OMOPBRIDGE_HOME/environments``.
+
+        Returns
+        -------
+        list of str
+        """
         base = Path(root) if root else environments_root()
         return sorted(p.name for p in base.iterdir() if (p / "library").is_dir()) if base.is_dir() else []
 

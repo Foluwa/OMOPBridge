@@ -6,7 +6,7 @@ it came from (``source``):
 * ``reflection``: R's own view of the object (formals, exports, DESCRIPTION);
 * ``documentation``: the installed Rd help page;
 * ``inferred``: derived by a stated rule (``basis``), e.g. the class of a literal default;
-* ``curated``: supplied by a person through :func:`annotate`.
+* ``curated``: supplied by a person through ``annotate``.
 
 Types and constraints are never invented. When none of these sources gives one,
 ``type`` is ``{"value": None, "source": "unknown"}``. Defaults are R expressions
@@ -126,7 +126,7 @@ def signature(info: Optional[Dict[str, Any]]) -> Optional[_inspect.Signature]:
 
 
 def describe_function(package: Any, name: str, fn_sexp: Any) -> Dict[str, Any]:
-    """Compact Phase 2 description (kept stable; see :func:`function_metadata`)."""
+    """Compact Phase 2 description (kept stable; see ``function_metadata``)."""
     info = formals(fn_sexp, package._runtime)
     kind = "function" if info is None or info["type"] == "closure" else "primitive"
     return {
@@ -156,6 +156,26 @@ def annotate(package: str, function: str, argument: str, *, type: Optional[str] 
 
     Curated entries are reported with ``source: "curated"``, separately from what
     reflection or documentation says. They describe; they are not enforced.
+
+    Parameters
+    ----------
+    package, function, argument : str
+        The R names.
+    type : str, optional
+        The type to report. Give this, ``choices`` or both.
+    choices : sequence, optional
+        The allowed values.
+    note : str, optional
+
+    Raises
+    ------
+    ValueError
+        If neither ``type`` nor ``choices`` is given.
+
+    Examples
+    --------
+    >>> from omopbridge import annotate
+    >>> annotate("stats", "sd", "na.rm", type="logical", choices=[True, False])
     """
     if type is None and not choices:
         raise ValueError("annotate() needs type= or choices=")
@@ -260,13 +280,31 @@ def function_metadata(package: Any, name: str, fn_sexp: Any, *,
 
 
 def validate_arguments(metadata: Mapping[str, Any], values: Mapping[str, Any]) -> List[Dict[str, str]]:
-    """Check argument *names* against :func:`function_metadata` output, without R.
+    """Check argument *names* against ``Package.function_metadata`` output, without R.
 
-    Intended for dynamic forms and pre-flight checks in external applications.
-    Keys may be exact R names or Python aliases. Only reflection facts are
-    checked: unknown names, duplicates, and arguments without defaults (a
-    warning, because R evaluates lazily). Values are not judged, because R
-    declares no types.
+    Intended for dynamic forms and pre-flight checks in external applications. Only reflection
+    facts are checked: unknown names, duplicates, and arguments without defaults (a warning,
+    because R evaluates lazily). Values are not judged, because R declares no types.
+
+    Parameters
+    ----------
+    metadata : mapping
+        From ``Package.function_metadata``.
+    values : mapping
+        The arguments to check. Keys may be exact R names or Python aliases.
+
+    Returns
+    -------
+    list of dict
+        One entry per problem, with ``"argument"``, ``"severity"``, ``"code"`` and ``"message"``.
+        Empty if there are none.
+
+    Examples
+    --------
+    >>> from omopbridge import import_package, validate_arguments
+    >>> sd = import_package("stats").function_metadata("sd")  # doctest: +SKIP
+    >>> validate_arguments(sd, {"x": [1, 2], "na_rm": True})  # doctest: +SKIP
+    []
     """
     params = metadata.get("parameters") or []
     by_name = {p["name"]: p for p in params if not p["variadic"]}

@@ -66,9 +66,22 @@ class ShinyAppError(OMOPBridgeError, RuntimeError):
     """A Shiny application could not be started, stopped unexpectedly, or could not be stopped.
 
     The message states what failed, the identifiable cause, host and port, exit code or signal,
-    the original R error, a suggestion and whether cleanup succeeded. Attributes: ``log_tail``
-    (redacted R output), ``r_error``, ``exit_code``, ``signal``, ``host``, ``port``,
-    ``cleanup_ok`` (True when no process owned by the app is left running)."""
+    the original R error, a suggestion and whether cleanup succeeded.
+
+    Attributes
+    ----------
+    log_tail : str
+        The end of R's output, redacted.
+    r_error : str
+        R's own error, if known.
+    exit_code : int or None
+    signal : str or None
+        How the process ended.
+    host : str or None
+    port : int or None
+    cleanup_ok : bool or None
+        True when no process owned by the app is left running.
+    """
 
     def __init__(self, message: str, *, log_tail: str = "", exit_code: Optional[int] = None,
                  signal: Optional[str] = None, r_error: str = "", host: Optional[str] = None,
@@ -135,14 +148,60 @@ def _port_available(host: str, port: int) -> Optional[str]:
 class ShinyApp:
     """An R Shiny application running in its own native R process.
 
-    Give exactly one of ``directory`` (an app directory or ``app.R`` file) or ``expression``
-    (R code; see the module docstring). ``environment``: an :class:`Environment` whose R
-    installation and library to use (default: the active runtime's, else the default R).
-    ``port``: fixed, or a free one is chosen. ``host`` must be loopback unless
-    ``allow_remote=True`` (which only binds the address; it adds no authentication).
+    Call ``start`` and ``stop``, or use it as a context manager. Several apps can run at
+    once; each is stopped (with its process group) on ``stop``, at exit, or on error.
 
-    Use as a context manager, or call :meth:`start` and :meth:`stop`. Several apps can run at
-    once; each is stopped (with its process group) on :meth:`stop`, at exit, or on error.
+    Parameters
+    ----------
+    directory : str or path, optional
+        An app directory or ``app.R`` file. Give this or ``expression``, not both.
+    expression : str, optional
+        R code that returns a Shiny app (``"OmopViewer::launchDynamicApp()"``) or starts one itself,
+        using ``.omb_host`` and ``.omb_port`` if it needs them.
+    environment : Environment, optional
+        Whose R installation and library to use (default: the active runtime's, else the default R).
+    r_home : str or path, optional
+        The R installation to use.
+    host : str, default "127.0.0.1"
+        Must be loopback unless ``allow_remote=True``.
+    port : int, optional
+        A fixed port. By default a free one is chosen.
+    startup_timeout : float, default 120
+        Seconds allowed for the app to be ready.
+    allow_remote : bool, default False
+        Permit other addresses. This only binds the address; it adds no authentication.
+    env : dict of str to str, optional
+        Extra environment variables for the app's process.
+
+    Attributes
+    ----------
+    host : str
+    port : int or None
+        None until the app starts, unless you chose one.
+
+    Raises
+    ------
+    ValueError
+        For options that do not fit together, or a host that is not allowed.
+    FileNotFoundError
+        If ``directory`` is not a Shiny app.
+
+    Warnings
+    --------
+    This runs an app on your own computer; it is not a way to publish one. An app other people can
+    reach shows them its data, with no password.
+
+    Notes
+    -----
+    The app cannot see your R objects. Give it data in files.
+
+    Examples
+    --------
+    >>> from omopbridge import ShinyApp
+    >>> app = ShinyApp("my_app").start()  # doctest: +SKIP
+    >>> app.url  # doctest: +SKIP
+    >>> app.stop()  # doctest: +SKIP
+    True
     """
 
     def __init__(self, directory: Optional[PathLike] = None, *, expression: Optional[str] = None,
@@ -181,6 +240,7 @@ class ShinyApp:
     # -- lifecycle --------------------------------------------------------------------------
     @property
     def url(self) -> str:
+        """The app's address. Usable once it has started."""
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"http://{host}:{self.port}/"
 
@@ -215,7 +275,18 @@ class ShinyApp:
         host and port, and that URL answers. A server started by someone else on the same port
         is therefore never mistaken for this app. An explicitly requested port that is busy is
         an error (never silently replaced); an automatically chosen port is retried, at most
-        three times, if another process takes it before Shiny binds it."""
+        three times, if another process takes it before Shiny binds it.
+
+        Returns
+        -------
+        ShinyApp
+            This app.
+
+        Raises
+        ------
+        ShinyAppError
+            If the app cannot start, or is not ready in time.
+        """
         if self.is_running():
             return self
         cmd = self._command()
@@ -319,15 +390,27 @@ class ShinyApp:
                             host=host, port=port, cleanup_ok=cleanup_ok)
 
     def is_running(self) -> bool:
+        """True while the app's R process is running."""
         return self._proc is not None and self._proc.poll() is None
 
     def check(self) -> None:
-        """Raise :class:`ShinyAppError` if the app's process stopped unexpectedly (e.g. a crash)."""
+        """Raise an error if the app's process stopped unexpectedly (e.g. a crash).
+
+        Raises
+        ------
+        ShinyAppError
+        """
         if self._proc is not None and self._proc.poll() is not None:
             self._fail("the app stopped unexpectedly", self._proc.returncode)
 
     def logs(self) -> str:
-        """The R process output so far (redacted)."""
+        """The R process output so far (redacted).
+
+        Returns
+        -------
+        str
+            Empty once the app has been stopped.
+        """
         from .environment import redact
         if not self._tmp:
             return ""
@@ -338,7 +421,17 @@ class ShinyApp:
 
     def stop(self, timeout: float = 10.0) -> bool:
         """Stop the app and everything it started (its process group). Idempotent.
-        Returns True when no process owned by the app is left running."""
+
+        Parameters
+        ----------
+        timeout : float, default 10
+            Seconds to wait for it to exit.
+
+        Returns
+        -------
+        bool
+            True when no process owned by the app is left running.
+        """
         proc, self._proc = self._proc, None
         ok = True
         if proc is not None:
@@ -375,7 +468,12 @@ class ShinyApp:
 
     @staticmethod
     def running() -> List["ShinyApp"]:
-        """The apps started in this Python session that are still running."""
+        """The apps started in this Python session that are still running.
+
+        Returns
+        -------
+        list of ShinyApp
+        """
         return [a for a in list(_RUNNING) if a.is_running()]
 
     def __enter__(self) -> "ShinyApp":

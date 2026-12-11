@@ -149,31 +149,71 @@ def _stacklevel() -> int:
 class RSession:
     """An independent, persistent R session in its own process.
 
-    ``environment`` and ``r_home`` choose the session's Environment and R installation.
-    Left out, they follow the parent's embedded R if it is running, and otherwise the
-    defaults a fresh :func:`omopbridge.configure` would choose. Conflicting choices raise
-    before anything starts. Options, the random-number state, loaded packages, objects
-    and registered converters are never inherited.
-
-    ``call_timeout`` (seconds, default none) bounds each analytical call. It runs from
-    acquiring the session's request lock to receiving the complete response; time spent
-    waiting behind another thread's call is not counted. An exceeded call **ends the
-    session**. ``startup_timeout`` bounds startup.
+    Use it to keep Python running if R crashes, to stop long work, to run analyses at the same
+    time, or to run R in the background. It is used like ordinary OMOPBridge. Needs macOS or Linux.
 
     The constructor returns only when the session's R is running and its Python environment
-    matches this one; otherwise it raises :class:`RSessionError` and leaves no process
-    behind.
+    matches this one; otherwise it raises an error and leaves no process behind.
 
-    One analytical call runs at a time per session. Use several sessions, with threads or
-    ``concurrent.futures``, for parallel work. ``info()``, ``is_running()``, ``logs()`` and
-    ``stop()`` never wait for a running call. ``stop()`` during a call ends the session at
-    once, and the waiting callers receive :class:`RSessionError`.
+    Parameters
+    ----------
+    environment : Environment, optional
+    r_home : str, optional
+        The session's Environment and R installation. Left out, they follow the parent's embedded R
+        if it is running, and otherwise the defaults a fresh ``omopbridge.configure`` would choose.
+        Conflicting choices raise before anything starts.
+    call_timeout : float, optional
+        Seconds allowed for each analytical call; by default, no limit. It runs from acquiring the
+        session's request lock to receiving the complete response; time spent waiting behind another
+        thread's call is not counted. An exceeded call **ends the session**.
+    startup_timeout : float, default 120
+        Seconds allowed for startup.
 
-    Ctrl-C during a call, in the main thread (including a notebook's *Interrupt kernel*):
+    Raises
+    ------
+    RSessionError
+        If the session cannot start. Later, if it stops or exceeds ``call_timeout``.
+    RuntimeSelectionError
+        If the Environment and R installation conflict, or no suitable R is found.
+    ValueError
+        If a timeout is not a positive number.
+
+    Warnings
+    --------
+    A session separates failures. It is **not** a security barrier, and it shares this computer's
+    memory and processor.
+
+    Stopping a session does not always stop a query already running on a database server.
+
+    Notes
+    -----
+    **Objects.** R objects, database connections and lazy tables stay in the session. Using one
+    in another session, or in embedded R, raises ``InvalidHandleError``. Only what you convert, or
+    what is returned as a plain value, comes to Python. The session starts fresh: options, the
+    random-number state, loaded packages, objects and registered converters are never inherited.
+
+    **Several at once.** One analytical call runs at a time per session. Use several sessions,
+    with threads or ``concurrent.futures``, for parallel work. ``info()``, ``is_running()``,
+    ``logs()`` and ``stop()`` never wait for a running call. ``stop()`` during a call ends the
+    session at once, and the waiting callers receive ``RSessionError``.
+
+    **Ctrl-C** during a call, in the main thread (including a notebook's *Interrupt kernel*):
     R is interrupted. If it stops within about two seconds and the reply arrives intact,
     the session is kept; otherwise it is ended. ``KeyboardInterrupt`` is raised either way.
     The interrupted operation is **not** rolled back: partial effects (changed objects,
     options, database writes) can remain.
+
+    Examples
+    --------
+    >>> from omopbridge import RSession
+    >>> omb = RSession()  # doctest: +SKIP
+    >>> dplyr = omb.import_package("dplyr")  # doctest: +SKIP
+    >>> omb.r.eval("1 + 1")  # doctest: +SKIP
+    2.0
+    >>> omb.stop()  # doctest: +SKIP
+    True
+
+    To stop it automatically at the end of a block, use ``with RSession() as omb:``.
     """
 
     def __init__(self, environment: Any = None, *, r_home: Optional[str] = None,
@@ -260,24 +300,50 @@ class RSession:
 
     # ---------------------------------------------------------------- public analytical surface
     def import_package(self, name: str, **kwargs: Any) -> Any:
-        """:func:`omopbridge.import_package` in this session (its arguments, except
-        ``environment=``: a session's Environment is fixed when it starts)."""
+        """Import an R package in this session.
+
+        Parameters
+        ----------
+        name : str
+            The R package.
+        **kwargs
+            As in ``omopbridge.import_package``, except ``environment=``: a session's Environment is
+            fixed when it starts.
+
+        Returns
+        -------
+        object
+            A package proxy, used like a ``Package``.
+
+        Raises
+        ------
+        RSessionError
+            If the session has stopped, or exceeds ``call_timeout``.
+
+        See Also
+        --------
+        omopbridge.import_package : the other errors it can raise.
+        """
         return self._request("import", None, (name,), kwargs)
 
     @property
     def r(self) -> "_SessionR":
-        """The helpers of :data:`omopbridge.r` (``eval``, ``expr``, ``formula``, ``na``,
-        ``vector``, ``missing``), creating objects owned by this session."""
+        """The helpers of ``omopbridge.r`` (``eval``, ``expr``, ``formula``, ``na``, ``vector``,
+        ``missing``), creating objects owned by this session.
+        """
         return _SessionR(self)
 
     # ---------------------------------------------------------------- lifecycle (local only)
     def info(self) -> dict:
         """State, process and version facts. Local: never sends a request to the session.
 
-        ``live_proxies`` counts this process's objects of the session. ``child_registry``
-        counts the R objects the session holds for them, as of its last reply. Objects
-        released here are freed in the session with the next request
-        (``pending_releases``)."""
+        Returns
+        -------
+        dict
+            ``live_proxies`` counts this process's objects of the session. ``child_registry`` counts the
+            R objects the session holds for them, as of its last reply. Objects released here are freed
+            in the session with the next request (``pending_releases``).
+        """
         return {"state": self._state, "cause": self._cause or None, "pid": self._proc.pid,
                 "exit_code": self._proc.returncode, "call_timeout": self.call_timeout,
                 "live_proxies": self._proxies, "pending_releases": len(self._release),
@@ -290,10 +356,26 @@ class RSession:
     def logs(self, max_bytes: Optional[int] = _LOG_DEFAULT) -> str:
         """The session's console and diagnostic output (redacted), during and after it.
 
-        By default only the most recent ``max_bytes`` (10 MiB) are returned, after a line
-        saying how much was omitted; ``max_bytes=None`` returns the whole log. The log file
-        itself is complete and unbounded on disk. It is deleted when this object is
-        garbage-collected or Python exits."""
+        Parameters
+        ----------
+        max_bytes : int or None, default 10 MiB
+            Return only the most recent output, after a line saying how much was omitted. None returns
+            the whole log.
+
+        Returns
+        -------
+        str
+
+        Raises
+        ------
+        ValueError
+            If ``max_bytes`` is not positive.
+
+        Notes
+        -----
+        The log file itself is complete and unbounded on disk. It is deleted when this object is
+        garbage-collected or Python exits.
+        """
         from .environment import redact
         if max_bytes is not None and (not isinstance(max_bytes, int) or isinstance(max_bytes, bool)
                                       or max_bytes <= 0):
@@ -322,8 +404,14 @@ class RSession:
         """End the session and everything it started (its process group). Idempotent.
 
         An idle session is asked to exit normally first, so R's exit handlers run; a busy
-        one is ended at once. Returns True when no process of the session remains. In a
-        forked copy of the owning process it does nothing: the session is not its to end."""
+        one is ended at once. In a forked copy of the owning process it does nothing: the session is
+        not its to end.
+
+        Returns
+        -------
+        bool
+            True when no process of the session remains.
+        """
         if os.getpid() != self._pid:
             return False
         with self._state_lock:

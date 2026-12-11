@@ -1,7 +1,7 @@
 """Metadata snapshots and version-to-version compatibility reports.
 
 A snapshot is the JSON metadata of an installed package (see
-:meth:`Package.export_metadata`), stored so that later versions can be compared.
+``Package.export_metadata``), stored so that later versions can be compared.
 Comparison reports *interface* differences only: added and removed functions and
 parameters, changed defaults, newly required arguments, reordering and variadic
 changes. It never establishes scientific equivalence. Identical signatures can
@@ -39,10 +39,35 @@ def snapshot(package: Any, *, lib_loc: Optional[Sequence[str]] = None,
              timeout: float = 600.0) -> Dict[str, Any]:
     """Capture package metadata as a comparable snapshot.
 
-    ``package`` is a loaded :class:`Package` (captured in this process) or a
-    package name, which is captured in a fresh Python process. A fresh process
-    is needed to inspect a version other than the one loaded here, from
-    ``lib_loc`` and/or another R (``r_home``).
+    Parameters
+    ----------
+    package : Package or str
+        A loaded package (captured in this process), or a package name, which is captured in a
+        fresh Python process. A fresh process is needed to inspect a version other than the one
+        loaded here.
+    lib_loc : sequence of str, optional
+        With a name: the libraries to search.
+    r_home : str, optional
+        With a name: another R to use.
+    documentation : bool, default False
+        Include the R help text.
+    path : str or path, optional
+        Also write the snapshot to this file.
+    timeout : float, default 600
+        With a name: seconds before giving up.
+
+    Returns
+    -------
+    dict
+
+    Raises
+    ------
+    CompatibilityError
+        If the package cannot be captured.
+
+    See Also
+    --------
+    compare : find what changed between two snapshots.
     """
     if isinstance(package, str):
         snap = _snapshot_subprocess(package, lib_loc, r_home, documentation, timeout)
@@ -84,10 +109,32 @@ def _snapshot_subprocess(name: str, lib_loc: Optional[Sequence[str]], r_home: Op
 
 
 def save_snapshot(snap: Dict[str, Any], path: Union[str, "os.PathLike[str]"]) -> None:
+    """Write a snapshot to a JSON file.
+
+    Parameters
+    ----------
+    snap : dict
+    path : str or path
+    """
     Path(path).write_text(json.dumps(snap, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def load_snapshot(path: Union[str, "os.PathLike[str]"]) -> Dict[str, Any]:
+    """Read a snapshot written by ``save_snapshot``.
+
+    Parameters
+    ----------
+    path : str or path
+
+    Returns
+    -------
+    dict
+
+    Raises
+    ------
+    CompatibilityError
+        If the file is not a snapshot.
+    """
     snap = json.loads(Path(path).read_text(encoding="utf-8"))
     if "package" not in snap or "exports" not in snap:
         raise CompatibilityError(f"{path} is not an OMOPBridge metadata snapshot")
@@ -97,6 +144,21 @@ def load_snapshot(path: Union[str, "os.PathLike[str]"]) -> Dict[str, Any]:
 # -- comparison -------------------------------------------------------------------------------
 @dataclass
 class Change:
+    """One difference between two versions of a package.
+
+    Attributes
+    ----------
+    kind : str
+        What changed, e.g. ``"function_removed"``.
+    severity : str
+        ``"breaking"``, ``"behavioural"``, ``"additive"`` or ``"informational"``.
+    message : str
+    function, parameter : str or None
+        Where it changed.
+    old, new : object
+        The value before and after.
+    """
+
     kind: str
     severity: str
     message: str
@@ -108,7 +170,19 @@ class Change:
 
 @dataclass
 class CompatibilityReport:
-    """Interface differences between two snapshots (JSON via ``to_dict``)."""
+    """Interface differences between two snapshots (JSON via ``to_dict``).
+
+    It compares functions and their arguments only. Matching signatures do not imply identical
+    behaviour or scientifically equivalent results.
+
+    Attributes
+    ----------
+    package, old_version, new_version : str
+    changes : list of Change
+    possible_renames : list of dict
+        Arguments that may have been renamed. Suggestions only.
+    note : str
+    """
 
     package: str
     old_version: str
@@ -119,25 +193,51 @@ class CompatibilityReport:
 
     @property
     def summary(self) -> Dict[str, int]:
+        """How many changes there are of each severity."""
         return {s: sum(c.severity == s for c in self.changes) for s in SEVERITIES}
 
     @property
     def breaking(self) -> bool:
+        """True if any change could break existing code."""
         return any(c.severity == "breaking" for c in self.changes)
 
     def by_kind(self, kind: str) -> List[Change]:
+        """The changes of one kind.
+
+        Parameters
+        ----------
+        kind : str
+            E.g. ``"parameter_removed"``.
+
+        Returns
+        -------
+        list of Change
+        """
         return [c for c in self.changes if c.kind == kind]
 
     def to_dict(self) -> Dict[str, Any]:
+        """The report as a dictionary."""
         return {"report_version": 1, "package": self.package, "old_version": self.old_version,
                 "new_version": self.new_version, "summary": self.summary,
                 "breaking": self.breaking, "changes": [asdict(c) for c in self.changes],
                 "possible_renames": self.possible_renames, "note": self.note}
 
     def to_json(self, **kwargs: Any) -> str:
+        """The report as JSON text.
+
+        Parameters
+        ----------
+        **kwargs
+            Passed to ``json.dumps``.
+
+        Returns
+        -------
+        str
+        """
         return json.dumps(self.to_dict(), **{"indent": 2, **kwargs})
 
     def to_markdown(self) -> str:
+        """The report as Markdown text, for reading."""
         lines = [f"# {self.package}: {self.old_version} -> {self.new_version}", ""]
         s = self.summary
         lines.append(", ".join(f"{n} {k}" for k, n in s.items()) if self.changes
@@ -220,7 +320,29 @@ def _compare_function(name: str, old: Dict[str, Any], new: Dict[str, Any],
 
 
 def compare(old: Dict[str, Any], new: Dict[str, Any]) -> CompatibilityReport:
-    """Compare two snapshots (or ``export_metadata()`` documents) of the same package."""
+    """Compare two snapshots (or ``export_metadata()`` documents) of the same package.
+
+    Parameters
+    ----------
+    old, new : dict
+        From ``snapshot``.
+
+    Returns
+    -------
+    CompatibilityReport
+
+    Raises
+    ------
+    CompatibilityError
+        If they are of different packages.
+
+    Examples
+    --------
+    >>> from omopbridge import compare, snapshot
+    >>> stats = snapshot("stats")  # doctest: +SKIP
+    >>> compare(stats, stats).breaking  # doctest: +SKIP
+    False
+    """
     pkg_old, pkg_new = old["package"], new["package"]
     if pkg_old["name"] != pkg_new["name"]:
         raise CompatibilityError(f"cannot compare {pkg_old['name']} with {pkg_new['name']}")
@@ -248,9 +370,30 @@ def check(package: Any, baseline: Union[Dict[str, Any], str, "os.PathLike[str]"]
           policy: str = "report") -> CompatibilityReport:
     """Compare a loaded package with a baseline snapshot.
 
-    ``policy``: ``"report"`` (default, informational only), ``"warn"`` (emit a
-    :class:`CompatibilityWarning` when anything other than additions changed) or
-    ``"strict"`` (raise :class:`CompatibilityError` on breaking changes).
+    Parameters
+    ----------
+    package : Package
+    baseline : dict, str or path
+        A snapshot, or a file holding one.
+    policy : {"report", "warn", "strict"}, default "report"
+        ``"report"`` is informational only. ``"warn"`` gives a warning when anything could affect
+        existing code. ``"strict"`` raises an error on breaking changes.
+
+    Returns
+    -------
+    CompatibilityReport
+
+    Raises
+    ------
+    CompatibilityError
+        With ``"strict"``, on breaking changes.
+    ValueError
+        For an unknown policy.
+
+    Warns
+    -----
+    CompatibilityWarning
+        With ``"warn"``, on breaking or behavioural changes.
     """
     if policy not in ("report", "warn", "strict"):
         raise ValueError("policy must be 'report', 'warn' or 'strict'")
