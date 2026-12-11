@@ -814,6 +814,10 @@ local({
     repos <- repos[nzchar(repos)]
     if (!length(repos)) repos <- c(CRAN = "https://cloud.r-project.org")
     options(repos = repos)
+    # R's standard identification: package managers (Posit) serve a ready-built package only when it
+    # matches this R version and platform, and the source otherwise
+    options(HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(),
+                                    paste(getRversion(), R.version["platform"], R.version["arch"], R.version["os"])))
     type <- req$type %or% getOption("pkgType")
     deps <- if (identical(req$dependencies, "TRUE")) NA else FALSE
     isolated <- identical(req$isolated, "TRUE")
@@ -1011,6 +1015,12 @@ def _repos_list(repos: Any) -> List[str]:
     return [str(r) for r in repos]
 
 
+def _active_environment() -> Optional["Environment"]:
+    from . import runtime
+    rt = runtime._RUNTIME
+    return getattr(rt, "environment", None) if rt is not None else None
+
+
 def _target_library(lib: Optional[PathLike], environment: Optional["Environment"]) -> Path:
     if lib is not None:
         return Path(lib).expanduser().absolute()
@@ -1024,6 +1034,56 @@ def _target_library(lib: Optional[PathLike], environment: Optional["Environment"
         "installation needs an explicit target library: pass lib='/path/to/library' or "
         "environment=Environment('name'). OMOPBridge never installs into R's default libraries "
         "implicitly.")
+
+
+def _omopbridge_home() -> Path:
+    return Path(os.environ.get("OMOPBRIDGE_HOME", "~/.omopbridge")).expanduser()
+
+
+def _managed_library(inst: "RInstallation") -> Path:
+    """The default library for packages installed without an Environment: one per R minor
+    version and architecture, under ``$OMOPBRIDGE_HOME`` (``~/.omopbridge``). Imports find it
+    when no Environment is active; R's own libraries always come first."""
+    return _omopbridge_home() / "library" / f"R-{inst.minor}-{inst.arch}"
+
+
+# Linux releases for which Posit Package Manager builds CRAN packages, by /etc/os-release
+_POSIT_LINUX = {"ubuntu": {"focal", "jammy", "noble"}, "debian": {"bullseye", "bookworm"}}
+POSIT_CRAN = "https://packagemanager.posit.co/cran/__linux__/{release}/latest"
+
+
+def _posit_linux_repository(os_release: str = "/etc/os-release") -> Optional[str]:
+    """Posit Package Manager's CRAN repository for this Linux release, or None where it has none
+    (other systems and releases keep CRAN). Posit serves a ready-built package when one matches
+    the R version and platform the installer reports, and the source otherwise."""
+    if platform.system() != "Linux":
+        return None
+    try:
+        fields = dict(line.rstrip("\n").split("=", 1) for line in open(os_release, encoding="utf-8")
+                      if "=" in line)
+    except OSError:
+        return None
+    clean = {k: v.strip('"') for k, v in fields.items()}
+    release = clean.get("VERSION_CODENAME", "")
+    for family in [clean.get("ID", "")] + clean.get("ID_LIKE", "").split():
+        if release in _POSIT_LINUX.get(family, ()):
+            return POSIT_CRAN.format(release=release)
+    family = {clean.get("ID", "")} | set(clean.get("ID_LIKE", "").split())
+    major = clean.get("VERSION_ID", "").split(".")[0]
+    if family & {"rhel", "centos"} and clean.get("ID") != "fedora" and major in ("8", "9"):
+        return POSIT_CRAN.format(release=f"rhel{major}")
+    return None
+
+
+def _found_on_search_path(name: str, inst: "RInstallation", spec: Optional["VersionSpec"],
+                          extra: Sequence[Path]) -> Optional[Tuple[Path, Dict[str, str]]]:
+    """The first installed copy of ``name`` that R's default library path (or ``extra``) holds,
+    if it satisfies ``spec``; None when there is none, or the first copy does not satisfy it."""
+    for lib in [*inst.lib_paths, *map(str, extra)]:
+        desc = read_description(Path(lib) / name)
+        if desc and desc.get("Package") == name:
+            return (Path(lib), desc) if spec is None or spec.satisfied_by(desc.get("Version", "0")) else None
+    return None
 
 
 def _runtime_r_home() -> Optional[str]:
@@ -1043,8 +1103,16 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
                     auth: str = "auto", timeout: float = 3600.0) -> InstallResult:
     """Explicitly install an R package into an isolated library, in a separate R process.
 
+    Without ``lib`` or ``environment`` (and no active Environment), the package goes into
+    OMOPBridge's managed library, ``$OMOPBRIDGE_HOME/library`` (``~/.omopbridge/library``), which
+    imports then find; a package R can already load in a suitable version is not installed again.
     An existing copy in the target library is only replaced with ``update=True``;
     dependencies already present are never upgraded. System libraries are refused.
+
+    On supported Linux releases (Ubuntu, Debian, Red Hat-family), when no repository is given,
+    packages come from Posit Package Manager, which has ready-built copies for the R version and
+    platform where they exist, and the source otherwise. A new CRAN release can take time to
+    appear there; pass ``repos="https://cloud.r-project.org"`` for CRAN itself.
 
     Parameters
     ----------
@@ -1064,12 +1132,11 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
     subdir : str, optional
         The package's folder within a Git repository.
     repos : str, list or dict, optional
-        Package repository URLs.
+        Package repository URLs. Given repositories always take precedence.
     host : str, optional
         The GitHub or GitLab server, if not the public one.
     lib : str or path, optional
-        The library to install into. One of ``lib``, ``environment`` or an active Environment is
-        needed.
+        The library to install into. By default, the active Environment's, or the managed library.
     environment : Environment, optional
         Install into this Environment.
     backend : {"auto", "utils", "remotes", "pak", "BiocManager"}, default "auto"
@@ -1106,6 +1173,8 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
     Examples
     --------
     >>> from omopbridge import Environment, install_package
+    >>> install_package("fortunes")  # doctest: +SKIP
+    >>> install_package("fortunes", repos="https://cloud.r-project.org")  # CRAN itself  # doctest: +SKIP
     >>> study = Environment("my-study")  # doctest: +SKIP
     >>> install_package("praise", version="1.0.0", environment=study)  # doctest: +SKIP
     """
@@ -1164,11 +1233,29 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
     if not name:
         raise ValueError("name is required")
 
-    target = _target_library(lib, environment)
-    if isolated is None:
-        isolated = environment.isolated if environment is not None else False
+    managed = lib is None and environment is None and _active_environment() is None
     home = os.fspath(r_home) if r_home else (environment.r.home if environment is not None
                                              else _runtime_r_home() or default_r_home())
+    if managed:
+        inst = r_installation(home) if home else None
+        if inst is None:
+            raise PackageInstallError("no R installation found: install R, or pass r_home=")
+        target = _managed_library(inst)
+        explicit_origin = bool(repository or ref or local_path) or source not in ("cran", "bioconductor")
+        found = None if update or explicit_origin else _found_on_search_path(name, inst, spec, [target])
+        if found is not None:                 # R can already load a suitable copy: nothing to do
+            where, desc = found
+            return InstallResult(package=name, version=desc.get("Version", ""), library=str(where),
+                                 source=source, status="already-installed", r_home=inst.home,
+                                 remote=_remote_fields(desc))
+    else:
+        target = _target_library(lib, environment)
+    if isolated is None:
+        isolated = environment.isolated if environment is not None else False
+    if not repo_list and source == "cran":    # nothing chosen: Posit's ready-built packages on Linux
+        posit = _posit_linux_repository()
+        if posit:
+            repo_list = [posit]
 
     existing = read_description(target / name)
     if existing and not update:
@@ -1240,6 +1327,10 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
             entries[dep] = {"version": ver, "source": "dependency", "dependency_of": name,
                             "repos": [redact(r) for r in repo_list]}
     write_provenance(target, entries)
+    if managed:                               # a running R without an Environment sees it at once
+        from . import runtime
+        if runtime._RUNTIME is not None and runtime._RUNTIME.environment is None:
+            runtime._RUNTIME._add_managed_library()
     return result
 
 
@@ -1698,7 +1789,7 @@ def restore(lockfile: Union[PathLike, Dict[str, Any]], library: Union[PathLike, 
 
 # -- environments -----------------------------------------------------------------------
 def environments_root() -> Path:
-    return Path(os.environ.get("OMOPBRIDGE_HOME", "~/.omopbridge")).expanduser() / "environments"
+    return _omopbridge_home() / "environments"
 
 
 class Environment:

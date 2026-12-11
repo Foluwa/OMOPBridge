@@ -1,6 +1,6 @@
 # ADR 0006 — Package acquisition, versions and R runtime selection
 
-Status: accepted (phase 3) · Date: 2026-12-04
+Status: accepted (phase 3) · Date: 2026-12-04 · Amended by [ADR 0015](0015-managed-library-and-linux-binaries.md): installing without a target now uses a managed library
 
 ## Context
 Phase 3 adds installing R packages from many sources, version selection, isolated

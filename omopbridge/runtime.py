@@ -454,6 +454,18 @@ local({
 
   h$set_lib_paths <- function(paths) { .libPaths(paths); .libPaths() }
 
+  # The managed library (packages installed without an Environment): after the user's own
+  # libraries, before R's site and system libraries, so a copy the user installed wins.
+  h$add_managed_library <- function(home) {
+    lib <- file.path(home, "library", sprintf("R-%s.%s-%s", R.version$major,
+                                               sub("[.].*$", "", R.version$minor), R.version$arch))
+    if (dir.exists(lib)) {
+      own <- setdiff(.libPaths(), normalizePath(c(.Library.site, .Library), mustWork = FALSE))
+      .libPaths(unique(c(own, normalizePath(lib))))
+    }
+    .libPaths()
+  }
+
   h$session <- function() list(
     version = R.version.string, home = R.home(), lib_paths = .libPaths(),
     platform = R.version$platform, bit64 = requireNamespace("bit64", quietly = TRUE),
@@ -671,6 +683,11 @@ class Runtime:
             current = _as_list(plain(self.run("set_lib_paths", self.strs(paths)), self))
         self.environment = environment
         self.lib_paths = current
+
+    def _add_managed_library(self) -> None:
+        """Make packages installed without an Environment importable (see ``install_package``)."""
+        from .environment import _omopbridge_home
+        self.run("add_managed_library", self.strs([str(_omopbridge_home())]))
 
     def package_status(self, name: str, lib_loc: Optional[Sequence[str]]) -> Dict[str, Any]:
         """Where a package is installed (in search order) and whether/which version is loaded."""
@@ -1418,6 +1435,8 @@ def configure(*, r_home: Optional[str] = None, r_version: Any = None,
         if _RUNTIME is None:
             selected = select_r(r_home, spec)
             _RUNTIME = Runtime(r_home=selected.home if selected else None, interactive=interactive)
+            if environment is None:
+                _RUNTIME._add_managed_library()
         else:
             if r_home and os.path.realpath(r_installation(r_home).home) != _RUNTIME.r_home:
                 raise RuntimeStateError(

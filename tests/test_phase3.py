@@ -170,9 +170,11 @@ def test_failed_installation_reports_r_output(tmp_path, r_sources):
     assert installed_packages(lib) == {}
 
 
-def test_install_targets_are_explicit_and_never_system(tmp_path, r_sources):
-    with pytest.raises(PackageInstallError, match="explicit target library"):
-        install_package(path=r_sources["src"]["vfix_0.1.0"])
+def test_install_targets_are_managed_or_explicit_and_never_system(tmp_path, r_sources, monkeypatch):
+    # no library and no Environment: OMOPBridge's managed library (since 2026-12-11), never R's own
+    monkeypatch.setenv("OMOPBRIDGE_HOME", str(tmp_path / "home"))
+    done = install_package(path=r_sources["src"]["vfix_0.1.0"])
+    assert done.status == "installed" and done.library.startswith(str(tmp_path / "home" / "library"))
     system = r_installation(default_r_home()).system_library
     with pytest.raises(PackageInstallError, match="system library"):
         install_package(path=r_sources["src"]["vfix_0.1.0"], lib=system)
