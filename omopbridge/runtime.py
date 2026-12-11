@@ -568,7 +568,7 @@ class Runtime:
             if self.backend.already_started():
                 raise RuntimeStateError(f"{self.backend.name} already initialised an embedded R in "
                                         "this process; R cannot be selected any more. Use a new process.")
-            os.environ["R_HOME"] = r_home
+            os.environ["R_HOME"] = _declared_r_home(r_home)
         ld_before = os.environ.get("LD_LIBRARY_PATH")
         try:
             self.backend.start(interactive=bool(interactive))
@@ -1255,6 +1255,26 @@ def _load_error(name: str, res: Dict[str, Any], report: Dict[str, Any]):
         system_requirements=sysreq, confirmed_cause=confirmed,
         suspected_causes=suspected + ([f"R parent condition: {cause}"] if cause else []),
         suggestion=suggestion)
+
+
+def _declared_r_home(r_home: str) -> str:
+    """The home R's start-up script declares for itself, if it is the same folder as ``r_home``.
+
+    R's ``bin/R`` script compares ``R_HOME`` with the path written in it (``R_HOME_DIR=``) and,
+    if they differ as text, prints "WARNING: ignoring environment value of R_HOME" on standard
+    output. On macOS that path goes through a symlink, so a resolved ``r_home`` always differs.
+    The warning is noise in every child R, and rpy2 3.5 reads it as data when starting R."""
+    try:
+        with open(os.path.join(r_home, "bin", "R"), encoding="utf-8", errors="replace") as script:
+            for line in script:
+                if line.startswith("R_HOME_DIR="):
+                    declared = line.split("=", 1)[1].strip().strip("'\"")
+                    if declared and os.path.realpath(declared) == os.path.realpath(r_home):
+                        return declared
+                    break
+    except OSError:
+        pass
+    return r_home
 
 
 def _keep_library_path_order(before: Optional[str]) -> None:

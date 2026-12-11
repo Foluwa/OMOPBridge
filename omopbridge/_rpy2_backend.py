@@ -45,6 +45,25 @@ def _keep_sigint_handler() -> Iterator[None]:
             signal.signal(signal.SIGINT, before)
 
 
+def _start_failure(exc: BaseException) -> str:
+    """Why R could not be started, as far as can be told without starting it, and what to do."""
+    import shutil
+    detail = f" Underlying error: {type(exc).__name__}: {exc}"
+    if isinstance(exc, ImportError) and (getattr(exc, "name", None) or "").split(".")[0] == "rpy2":
+        return ("rpy2, which OMOPBridge uses to run R, is not installed: `python -m pip install rpy2`. "
+                "R must be installed first." + detail)
+    home = os.environ.get("R_HOME")
+    if home and not os.path.isfile(os.path.join(home, "bin", "R")):
+        return (f"R_HOME is set to {home!r}, which is not an R installation (no bin/R there). Correct "
+                "R_HOME, or unset it so R is found on PATH; `R RHOME` prints the right value." + detail)
+    if not home and shutil.which("R") is None:
+        return ("R was not found: R_HOME is not set and `R` is not on PATH. Install R "
+                "(https://cran.r-project.org), or set R_HOME if it is installed somewhere else." + detail)
+    where = f"at {home}" if home else f"on PATH ({shutil.which('R')})"
+    return (f"R was found {where} but could not be started. Run `omopbridge doctor`: a common cause is "
+            "an R built for a different processor type than this Python." + detail)
+
+
 class Rpy2Backend:
     """R through rpy2 (ABI or API mode). The default and only production backend."""
 
@@ -80,10 +99,7 @@ class Rpy2Backend:
             import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)
             from rpy2.rinterface_lib.embedded import RRuntimeError
         except Exception as exc:  # rpy2 raises various types when R is absent
-            raise BackendUnavailableError(
-                "OMOPBridge requires R and rpy2. Install R (https://cran.r-project.org), "
-                "then `python -m pip install rpy2`. If R is installed but not found, "
-                "set R_HOME. Underlying error: " + str(exc)) from exc
+            raise BackendUnavailableError(_start_failure(exc)) from exc
         from rpy2.rinterface_lib import openrlib
         self.ri, self.ro = ri, ro
         self.lock = openrlib.rlock            # rpy2's process-wide re-entrant R lock
