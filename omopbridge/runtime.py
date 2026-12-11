@@ -133,26 +133,16 @@ local({
   }
 
   h$load_namespace <- function(name, lib_loc) {
-    warns <- character(); wclasses <- character()
-    res <- withCallingHandlers(tryCatch({
+    res <- h$capture({
       if (is.null(lib_loc)) loadNamespace(name) else loadNamespace(name, lib.loc = lib_loc)
-      list(ok = TRUE, message = "")
-    }, error = function(e) {
-      r <- h$error_record(e)
-      # .onLoad failures wrap the original condition as text; R's own wording names a
-      # missing package in a nested loadNamespace() call
-      if (is.null(r$package)) {
-        m <- regmatches(r$message, regexec("there is no package called .([A-Za-z][A-Za-z0-9.]*).", r$message))[[1]]
-        if (length(m) == 2L) r$package <- m[2]
-      }
-      r
-    }), warning = function(w) {
-      warns <<- c(warns, conditionMessage(w))
-      wclasses <<- c(wclasses, paste(class(w), collapse = ","))
-      invokeRestart("muffleWarning")
+      TRUE
     })
-    res$warnings <- warns
-    res$warning_classes <- wclasses
+    # .onLoad failures wrap the original condition as text; R's own wording names a
+    # missing package in a nested loadNamespace() call
+    if (!res$ok && is.null(res$interrupted) && is.null(res$package)) {
+      m <- regmatches(res$message, regexec("there is no package called .([A-Za-z][A-Za-z0-9.]*).", res$message))[[1]]
+      if (length(m) == 2L) res$package <- m[2]
+    }
     res$installed <- length(find.package(name, lib.loc = lib_loc, quiet = TRUE)) > 0L
     res
   }
@@ -939,6 +929,8 @@ class Runtime:
                 self._verify(name, paths, verify, report)
         lib = None if paths is None else self.strs(paths)
         res = plain(self.run("load_namespace", self.strs([name]), lib or self.backend.null()))
+        if res.get("interrupted"):
+            raise KeyboardInterrupt(_INTERRUPTED)
         _reissue_warnings(f"loading {name}", _as_list(res.get("warnings")),
                           _as_list(res.get("warning_classes")))
         if not res["ok"]:
