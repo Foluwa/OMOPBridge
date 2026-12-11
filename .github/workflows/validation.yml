@@ -7,7 +7,7 @@
 #              benchmarks (native R vs OMOPBridge, independent processes), OMOP workflow
 #              tests, clinical prediction demo; on Linux also the PostgreSQL integration tests
 #              against a disposable PostgreSQL 17 service container
-#   notebooks  examples 01-11 from fresh kernels (non-interactive R), then the artefact scan
+#   notebooks  examples 01-08 from fresh kernels (non-interactive R), then the artefact scan
 #   (the suite includes the Shiny tests: generic ShinyApp, and OmopViewer, PhenotypeR and
 #   CohortDiagnostics apps driven in headless Chrome and compared with native R)
 #   demos      sparse-matrix and incremental-learning demonstrations (Linux)

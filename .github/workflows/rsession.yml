@@ -10,7 +10,7 @@
 #   java        Java-based OHDSI analysis (SqlRender, DatabaseConnector, FeatureExtraction on
 #               GiBleed) executed in an RSession and compared with native R (stage2.py --rsession)
 #   scientific  four OMOP benchmarks with OMOPBridge executing in an RSession, against native R
-#   notebook    examples/15 from a fresh kernel
+#   notebook    examples/07 from a fresh kernel
 # Timings on shared runners are NOT performance evidence. Evidence is kept for 14 days.
 name: rsession
 
@@ -106,17 +106,17 @@ jobs:
             cohort_characteristics patient_profiles | tee evidence/scientific-rsession.txt
 
       - id: notebook
-        name: Notebook 15 (fresh kernel)
+        name: Notebook 7 (fresh kernel)
         if: always() && steps.setup.outcome == 'success'
         timeout-minutes: 20
         run: |
           python - <<'EOF'
           import nbformat
           from nbclient import NotebookClient
-          path = "examples/15_independent_r_sessions.ipynb"
+          path = "examples/07_independent_r_sessions.ipynb"
           nb = nbformat.read(path, as_version=4)
           NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": "examples"}}).execute()
-          nbformat.write(nb, "evidence/15_independent_r_sessions.executed.ipynb")
+          nbformat.write(nb, "evidence/07_independent_r_sessions.executed.ipynb")
           print(path, "ok")
           EOF
 

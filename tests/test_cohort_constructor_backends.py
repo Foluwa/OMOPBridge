@@ -1,4 +1,4 @@
-"""CohortConstructor eligibility pipeline (notebook 04) on every configured database engine,
+"""CohortConstructor eligibility pipeline on every configured database engine,
 through OMOPBridge and in native R (Rscript), on the same engine and data.
 
 DuckDB always; PostgreSQL only with a disposable server (OMOPBRIDGE_POSTGRES_URL). The

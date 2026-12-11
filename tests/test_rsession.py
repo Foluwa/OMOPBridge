@@ -971,7 +971,7 @@ def _execute(kc, code, timeout=600):
 def test_session_notebook_runs_in_a_fresh_kernel():
     km, kc = _kernel()
     try:
-        nb = json.loads((ROOT / "examples" / "15_independent_r_sessions.ipynb").read_text())
+        nb = json.loads((ROOT / "examples" / "07_independent_r_sessions.ipynb").read_text())
         outputs = []
         for cell in nb["cells"]:
             if cell["cell_type"] == "code":
@@ -980,8 +980,9 @@ def test_session_notebook_runs_in_a_fresh_kernel():
                 assert status == "ok", (source, error, text[-2000:])
                 outputs.append(text)
         joined = "\n".join(outputs)
-        assert "lazy: True" in joined and "refused:" in joined and "stopped cleanly: True" in joined
-        assert "after stop:" in joined
+        assert "still a query: True" in joined and "belongs to RSession" in joined
+        assert "exceeded call_timeout" in joined and "the first session still works: 2.0" in joined
+        assert "stopped cleanly: True" in joined
     finally:
         kc.stop_channels()
         km.shutdown_kernel(now=True)

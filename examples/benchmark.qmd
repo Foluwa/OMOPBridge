@@ -30,7 +30,7 @@ illustrative.
 processes**, each with its own database, and every result is compared with documented
 tolerances. Those results are in
 [`validation-report.qmd`](validation-report.qmd). Formal **performance** benchmarks
-are Phase 5E. The timings below are illustrative only.
+use the separate performance framework (ADR 0010). The timings below are illustrative only.
 :::
 
 ## What this shows
@@ -38,7 +38,14 @@ are Phase 5E. The timings below are illustrative only.
 OMOPBridge is a Python interface to the R and OMOP ecosystem, not a reimplementation of
 it. Each section below runs the **same** analysis twice: once in native R, and once
 from Python through OMOPBridge. The same R functions run underneath both, so the
-results should be identical.
+results are expected to agree.
+
+**How agreement is judged.** Tables are compared with the project's own validation code
+(`validation/compare.py`): column names, column classes, and every value, with rows matched
+regardless of order. Timestamps are compared to the second and beyond, never shortened to dates.
+*exact* means every value is the same; *equivalent* means only decimal numbers differ, within a
+relative tolerance of 10^-12^; anything else is *failed*. A handful of checks on one dataset shows
+how the two sides are used; it does not establish that every R function agrees.
 
 ## Setup
 
@@ -58,35 +65,54 @@ suppressPackageStartupMessages({
   library(knitr)
 })
 
-# Compare two data frames regardless of row order; dates compared as text.
-sort_all <- function(df) {
-  df <- as.data.frame(df)
-  for (n in names(df)) if (inherits(df[[n]], c("Date", "POSIXct"))) df[[n]] <- as.character(as.Date(df[[n]]))
-  df <- df[do.call(order, unname(as.list(df))), , drop = FALSE]
-  rownames(df) <- NULL
-  df
-}
-same <- function(a, b) isTRUE(all.equal(sort_all(a), sort_all(b), check.attributes = FALSE))
+# The validation framework's own encoder and comparison (validation/), not a second one.
+source(file.path(root, "validation", "R", "omb_validation.R"))
+as_json <- function(x) as.character(jsonlite::toJSON(omb_canon(x), auto_unbox = FALSE, na = "null", null = "null"))
+agreement <- function(native, name) py$agreement(as_json(native), name)
+agrees <- function(status) status %in% c("exact", "equivalent")
+yes <- function(x) if (isTRUE(x)) "exact" else "failed"
 checks <- list()
 ```
 
 ```{python}
-import time
+root = r.root                     # from the R chunk above; `r` becomes OMOPBridge's below
+import json, subprocess, sys, time
 import pandas as pd
 from importlib.metadata import version
+sys.path.insert(0, root)
+from validation.bridge import canon
+from validation.compare import compare_table
 from omopbridge import import_package, r
 
-omock, base, dplyr, og = (import_package(p) for p in ("omock", "base", "dplyr", "omopgenerics"))
+omock = import_package("omock")
+base = import_package("base")
+dplyr = import_package("dplyr")
+og = import_package("omopgenerics")
+bridge_results = {}                # OMOPBridge's R results, by name
+
+def agreement(native_json, name):
+    result = compare_table(name, canon(bridge_results[name]), json.loads(native_json), ordered=False)
+    for difference in result.differences[:5]:
+        print(f"{name}: {difference}")
+    return result.status
+
+def git(*args):
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True).stdout.strip()
+
+changes = git("status", "--porcelain").splitlines()
+revision = git("rev-parse", "--short=10", "HEAD") + (
+    f" with {len(changes)} uncommitted file(s)" if changes else " (no uncommitted changes)")
 python_versions = {"Python": __import__("platform").python_version(),
                    "OMOPBridge": version("omopbridge"), "rpy2": version("rpy2"), "pandas": pd.__version__}
 ```
 
 ```{r versions}
+r_packages <- c("omock", "CDMConnector", "omopgenerics", "CodelistGenerator", "CohortConstructor",
+                "PatientProfiles", "dplyr", "dbplyr", "duckdb", "reticulate")
 kable(data.frame(
-  Component = c("R", names(py$python_versions), "omock", "CDMConnector", "IncidencePrevalence"),
-  Version = c(R.version$version.string, unlist(py$python_versions),
-              as.character(packageVersion("omock")), as.character(packageVersion("CDMConnector")),
-              as.character(packageVersion("IncidencePrevalence")))),
+  Component = c("OMOPBridge revision", "Platform", "R", names(py$python_versions), r_packages),
+  Version = c(py$revision, R.version$platform, R.version$version.string, unlist(py$python_versions),
+              vapply(r_packages, function(p) as.character(packageVersion(p)), ""))), row.names = FALSE,
   caption = "Software environment")
 ```
 
@@ -110,7 +136,7 @@ print(py_cdm)
 :::
 
 ```{r}
-checks$cdm_class <- identical(class(r_cdm), unlist(py$py_cdm_classes))
+checks$cdm_class <- yes(identical(class(r_cdm), unlist(py$py_cdm_classes)))
 kable(data.frame(Side = c("Native R", "OMOPBridge"),
                  Classes = c(toString(class(r_cdm)), toString(unlist(py$py_cdm_classes)))),
       caption = "The CDM object keeps its R classes")
@@ -118,7 +144,7 @@ kable(data.frame(Side = c("Native R", "OMOPBridge"),
 
 ## Table contents
 
-Each side counts every table, and the counts are compared.
+The complete set of table names is compared, then the number of rows in each.
 
 ::: {.panel-tabset}
 ### Native R
@@ -137,30 +163,28 @@ py_counts = pd.DataFrame({"table": list(base.names(py_cdm)),
 :::
 
 ```{r}
-counts <- merge(r_counts, py$py_counts, by = "table", suffixes = c("_R", "_OMOPBridge"))
-checks$table_counts <- nrow(counts) == nrow(r_counts) && all(counts$rows_R == counts$rows_OMOPBridge)
+# The table names first, in full: matching on name alone would hide a missing or extra table.
+checks$table_names <- yes(setequal(r_counts$table, py$py_counts$table) &&
+                          !anyDuplicated(py$py_counts$table))
+counts <- merge(r_counts, py$py_counts, by = "table", suffixes = c("_R", "_OMOPBridge"), all = TRUE)
+checks$table_counts <- yes(isTRUE(all(counts$rows_R == counts$rows_OMOPBridge)))
 kable(counts[counts$rows_R > 0, ], row.names = FALSE, format.args = list(big.mark = ","),
       caption = "Rows per non-empty table")
 ```
 
 ### Patient identity
 
-The same counts don't prove that the same patients are present. Here we compare the
-complete sets of patient IDs, and the whole person table converted through pandas.
+Matching counts don't prove that the same patients are present. Here the **whole person table**, every
+column including timestamps, is compared after converting OMOPBridge's copy through pandas.
 
 ```{python}
-person_df = py_cdm["person"].to_pandas()
+bridge_results["person"] = py_cdm["person"]
 ```
 
 ```{r}
-r_person <- as.data.frame(r_cdm$person)
-py_person <- py$person_df
-checks$person_ids <- identical(sort(r_person$person_id), sort(as.integer(py_person$person_id)))
-checks$person_table <- same(r_person[, c("person_id", "gender_concept_id", "year_of_birth")],
-                            py_person[, c("person_id", "gender_concept_id", "year_of_birth")])
-kable(data.frame(Check = c("Patient identifiers", "person_id, gender, year of birth"),
-                 Persons = c(nrow(r_person), nrow(py_person)),
-                 Identical = c(checks$person_ids, checks$person_table)))
+checks$person_table <- agreement(r_cdm$person, "person")
+kable(data.frame(Check = "Whole person table", Columns = ncol(r_cdm$person), Persons = nrow(r_cdm$person),
+                 Agreement = checks$person_table))
 ```
 
 ## Database workflow (DuckDB)
@@ -169,7 +193,7 @@ Each side builds its **own** DuckDB database from GiBleed and runs the same step
 
 1. a lazy query (filter, derive a column, count);
 2. a concept cohort;
-3. the cohort's counts and attrition.
+3. the cohort's members, dates, definitions and attrition.
 
 Only the reduced results are collected. Row order is undefined in the database, so
 rows are compared after sorting.
@@ -188,9 +212,10 @@ r_query <- r_db$person |>
   count(gender_concept_id, decade, name = "n")
 r_demo <- collect(r_query)
 r_db <- CDMConnector::generateConceptCohortSet(
-  r_db, conceptSet = list(gi_bleed = 192671L, celecoxib = 1118084L), name = "gi")
-r_members <- collect(r_db$gi)
-r_attrition <- omopgenerics::attrition(r_db$gi)
+  r_db, conceptSet = list(viral_sinusitis = 40481087L, strep_throat = 28060L), name = "infections")
+r_members <- collect(r_db$infections)
+r_attrition <- omopgenerics::attrition(r_db$infections)
+r_settings <- omopgenerics::settings(r_db$infections)
 cat(as.character(dbplyr::sql_render(r_query)))
 ```
 
@@ -198,7 +223,10 @@ cat(as.character(dbplyr::sql_render(r_query)))
 
 ```{python}
 import os, tempfile
-DBI, duckdb, cc, dbplyr = (import_package(p) for p in ("DBI", "duckdb", "CDMConnector", "dbplyr"))
+DBI = import_package("DBI")
+duckdb = import_package("duckdb")
+cc = import_package("CDMConnector")
+dbplyr = import_package("dbplyr")
 py_con = DBI.dbConnect(duckdb.duckdb(), dbdir=os.path.join(tempfile.mkdtemp(), "bridge.duckdb"))
 DBI.dbExecute(py_con, "CREATE SCHEMA results")
 cc.copyCdmTo(py_con, py_cdm, schema="main")
@@ -208,83 +236,207 @@ py_query = dplyr.count(
                  decade=r.expr("floor(year_of_birth / 10) * 10")),
     r.expr("gender_concept_id"), r.expr("decade"), name="n")
 py_lazy = py_query.is_lazy_table
-py_demo = dplyr.collect(py_query).to_pandas()
-py_db = cc.generateConceptCohortSet(py_db, conceptSet={"gi_bleed": 192671, "celecoxib": 1118084}, name="gi")
-py_members = dplyr.collect(py_db["gi"]).to_pandas()
-py_attrition = og.attrition(py_db["gi"]).to_pandas()
+bridge_results["query"] = dplyr.collect(py_query)
+py_db = cc.generateConceptCohortSet(py_db, conceptSet={"viral_sinusitis": 40481087, "strep_throat": 28060}, name="infections")
+bridge_results["members"] = dplyr.collect(py_db["infections"])
+bridge_results["attrition"] = og.attrition(py_db["infections"])
+bridge_results["settings"] = og.settings(py_db["infections"])
 py_sql = base.as_character(dbplyr.sql_render(py_query))
 print(py_sql)
 ```
 :::
 
 ```{r}
-checks$db_query <- same(r_demo, py$py_demo)
-checks$db_sql <- identical(as.character(dbplyr::sql_render(r_query)), py$py_sql)
-checks$db_cohort <- same(r_members, py$py_members)
-checks$db_attrition <- same(r_attrition, py$py_attrition)
+checks$db_query <- agreement(r_demo, "query")
+checks$db_sql <- yes(identical(as.character(dbplyr::sql_render(r_query)), py$py_sql))
+checks$db_cohort <- agreement(r_members, "members")
+checks$db_settings <- agreement(r_settings, "settings")
+checks$db_attrition <- agreement(r_attrition, "attrition")
+checks$db_lazy <- yes(py$py_lazy)
 kable(data.frame(
-  Check = c("Lazy query result", "Generated SQL", "Cohort membership and dates", "Cohort attrition",
-            "Query stayed lazy until collect"),
-  `Native R` = c(nrow(r_demo), "-", nrow(r_members), nrow(r_attrition), "-"),
-  OMOPBridge = c(nrow(py$py_demo), "-", nrow(py$py_members), nrow(py$py_attrition), "-"),
-  Identical = c(checks$db_query, checks$db_sql, checks$db_cohort, checks$db_attrition, py$py_lazy),
-  check.names = FALSE), caption = "DuckDB workflow")
+  Check = c("Lazy query result", "Generated SQL", "Cohort membership and dates", "Cohort definitions",
+            "Cohort attrition", "Query stayed lazy until collect"),
+  Rows = c(nrow(r_demo), NA, nrow(r_members), nrow(r_settings), nrow(r_attrition), NA),
+  Agreement = c(checks$db_query, checks$db_sql, checks$db_cohort, checks$db_settings, checks$db_attrition,
+                checks$db_lazy)), caption = "DuckDB workflow")
 DBI::dbDisconnect(r_con, shutdown = TRUE)
 invisible(py_run_string("DBI.dbDisconnect(py_con, shutdown=True)"))
 ```
 
-## Analytical workflow: incidence and prevalence
+## Analytical workflow: antibiotic utilisation
 
-Both sides run a full IncidencePrevalence analysis on the package's seeded synthetic
-CDM: denominators, then incidence and point prevalence. The `estimate_value` column is
-text in the OMOP results format, so the comparison is exact.
+The main table of the case study (notebook `08_case_study_antibiotics.ipynb`): how often is each
+antibiotic recorded within 14 days of each infection? Three R packages take part, and both sides run
+everything in their own database. The percentages illustrate the workflow on simulated data; they say
+nothing about whether treatment was appropriate.
 
 ::: {.panel-tabset}
 ### Native R
 
 ```{r}
-library(IncidencePrevalence)
-r_ip <- mockIncidencePrevalence(sampleSize = 10000, outPre = 0.3, seed = 42)
-r_ip <- generateDenominatorCohortSet(
-  r_ip, name = "denominator", cohortDateRange = as.Date(c("2008-01-01", "2018-12-31")),
-  ageGroup = list(c(0, 64), c(65, 150)), sex = c("Male", "Female", "Both"), daysPriorObservation = 180)
-r_incidence <- estimateIncidence(r_ip, "denominator", "outcome", interval = "years", repeatedEvents = FALSE)
-r_prevalence <- estimatePointPrevalence(r_ip, "denominator", "outcome", interval = "years")
+suppressPackageStartupMessages({library(CohortConstructor); library(PatientProfiles)})
+r_abx <- omock::mockCdmFromDataset(datasetName = "GiBleed", source = "duckdb")
+r_codes <- CodelistGenerator::getDrugIngredientCodes(
+  r_abx, name = c("amoxicillin", "penicillin V", "doxycycline"), nameStyle = "{concept_name}")
+r_abx$infections <- conceptCohort(
+  r_abx, conceptSet = list(viral_sinusitis = 40481087L, bacterial_sinusitis = 4294548L,
+                           strep_throat = 28060L, ear_infection = 372328L),
+  name = "infections", exit = "event_start_date")
+r_abx$antibiotics <- conceptCohort(r_abx, conceptSet = r_codes, name = "antibiotics", exit = "event_start_date")
+r_treated <- r_abx$infections |>
+  addCohortIntersectFlag(targetCohortTable = "antibiotics", window = list(c(0, 14)), nameStyle = "{cohort_name}") |>
+  group_by(cohort_definition_id) |>
+  summarise(episodes = n(), amoxicillin = sum(amoxicillin, na.rm = TRUE),
+            doxycycline = sum(doxycycline, na.rm = TRUE), penicillin_v = sum(penicillin_v, na.rm = TRUE)) |>
+  collect()
+r_names <- omopgenerics::settings(r_abx$infections)[, c("cohort_definition_id", "cohort_name")]
 ```
 
 ### Python (OMOPBridge)
 
 ```{python}
-ip = import_package("IncidencePrevalence")
-py_ip = ip.mockIncidencePrevalence(sampleSize=10000, outPre=0.3, seed=42)
-py_ip = ip.generateDenominatorCohortSet(
-    py_ip, name="denominator", cohortDateRange=base.as_date(["2008-01-01", "2018-12-31"]),
-    ageGroup=[[0.0, 64.0], [65.0, 150.0]], sex=["Male", "Female", "Both"], daysPriorObservation=180.0)
-py_incidence = ip.estimateIncidence(py_ip, "denominator", "outcome", interval="years", repeatedEvents=False)
-py_prevalence = ip.estimatePointPrevalence(py_ip, "denominator", "outcome", interval="years")
-py_incidence_df, py_prevalence_df = py_incidence.to_pandas(), py_prevalence.to_pandas()
+cg = import_package("CodelistGenerator")
+coh = import_package("CohortConstructor")
+pp = import_package("PatientProfiles")
+add_to_cdm = r.eval("function(cdm, name, table) { cdm[[name]] <- table; cdm }", convert="preserve")
+
+def antibiotic_study(og_codes, coh, pp, dplyr, omock, r, add_to_cdm):
+    cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
+    codes = og_codes.getDrugIngredientCodes(cdm, name=["amoxicillin", "penicillin V", "doxycycline"],
+                                            nameStyle="{concept_name}")
+    cdm = add_to_cdm(cdm, "infections", coh.conceptCohort(
+        cdm, conceptSet={"viral_sinusitis": 40481087, "bacterial_sinusitis": 4294548,
+                         "strep_throat": 28060, "ear_infection": 372328},
+        name="infections", exit="event_start_date"))
+    cdm = add_to_cdm(cdm, "antibiotics", coh.conceptCohort(
+        cdm, conceptSet=codes, name="antibiotics", exit="event_start_date"))
+    flagged = pp.addCohortIntersectFlag(cdm["infections"], targetCohortTable="antibiotics",
+                                        window=[[0.0, 14.0]], nameStyle="{cohort_name}")
+    drugs = {d: r.expr(f"sum({d}, na.rm = TRUE)") for d in ("amoxicillin", "doxycycline", "penicillin_v")}
+    grouped = dplyr.group_by(flagged, r.expr("cohort_definition_id"))
+    return dplyr.collect(dplyr.summarise(grouped, episodes=r.expr("dplyr::n()"), **drugs))
+
+bridge_results["antibiotics"] = antibiotic_study(cg, coh, pp, dplyr, omock, r, add_to_cdm)
 ```
 :::
 
 ```{r}
-keep <- c("group_level", "strata_level", "variable_name", "estimate_name", "additional_level", "estimate_value")
-checks$incidence <- same(as.data.frame(r_incidence)[, keep], py$py_incidence_df[, keep])
-checks$prevalence <- same(as.data.frame(r_prevalence)[, keep], py$py_prevalence_df[, keep])
-kable(data.frame(Analysis = c("Incidence", "Point prevalence"),
-                 `Estimates (R)` = c(nrow(r_incidence), nrow(r_prevalence)),
-                 `Estimates (OMOPBridge)` = c(nrow(py$py_incidence_df), nrow(py$py_prevalence_df)),
-                 Identical = c(checks$incidence, checks$prevalence), check.names = FALSE))
-plotIncidence(r_incidence, facet = c("denominator_age_group", "denominator_sex"))
+checks$antibiotic_study <- agreement(r_treated, "antibiotics")
+r_treated |> left_join(r_names, by = "cohort_definition_id") |>
+  mutate(across(c(amoxicillin, doxycycline, penicillin_v), ~ round(100 * .x / episodes, 1))) |>
+  select(infection = cohort_name, episodes, amoxicillin, doxycycline, penicillin_v) |> arrange(infection) |>
+  kable(format.args = list(big.mark = ","),
+        caption = paste0("Episodes followed by each antibiotic (%). Agreement with OMOPBridge: ", checks$antibiotic_study))
 ```
 
-The plot above is drawn by native R. Notebook `08_epidemiological_analysis.ipynb`
-shows the same plot produced from Python.
+### The same study in an independent R session
+
+`RSession` runs R in its own process. Only where the packages come from changes.
+
+```{python}
+from omopbridge import RSession
+
+session = RSession()
+s_codes = session.import_package("CodelistGenerator")
+s_cohorts = session.import_package("CohortConstructor")
+s_profiles = session.import_package("PatientProfiles")
+s_dplyr = session.import_package("dplyr")
+s_omock = session.import_package("omock")
+session_treated = antibiotic_study(
+    s_codes, s_cohorts, s_profiles, s_dplyr, s_omock, session.r,
+    session.r.eval("function(cdm, name, table) { cdm[[name]] <- table; cdm }", convert="preserve")).to_pandas()
+embedded = bridge_results["antibiotics"].to_pandas()
+def by_cohort(df):
+    return df.sort_values("cohort_definition_id", ignore_index=True)
+session_same = by_cohort(embedded).equals(by_cohort(session_treated))     # values and types
+session_stopped = session.stop()
+```
+
+```{r}
+checks$antibiotic_study_rsession <- yes(py$session_same && agrees(checks$antibiotic_study))
+kable(data.frame(Check = c("RSession result equals the embedded result above", "Session stopped cleanly"),
+                 Agreement = c(checks$antibiotic_study_rsession, yes(py$session_stopped))))
+```
+
+## Errors and warnings
+
+Scientific code depends on errors and warnings arriving intact. The same R functions fail, or warn, on
+both sides.
+
+::: {.panel-tabset}
+### Native R
+
+```{r}
+fails <- list(
+  plain = function() stop("the model failed"),
+  classed = function() stop(structure(class = c("convergence_error", "error", "condition"),
+                                      list(message = "did not converge", call = NULL))),
+  nested = function() rlang::abort("analysis failed", parent = simpleError("singular matrix")))
+warns <- function(level) {
+  old <- options(warn = level); on.exit(options(old))
+  warning("results may be unreliable")
+  "a result"
+}
+outcome <- function(expr) tryCatch(expr, error = function(e) paste("error:", conditionMessage(e)))
+r_errors <- lapply(fails, function(f) tryCatch(f(), error = function(e)
+  list(message = conditionMessage(e), classes = class(e), parent = conditionMessage(e$parent %||% simpleCondition("")))))
+r_warn <- vapply(c(-1, 0, 1, 2), function(l) suppressMessages(outcome(
+  withCallingHandlers(warns(l), warning = function(w) if (getOption("warn") < 2) invokeRestart("muffleWarning")))), "")
+```
+
+### Python (OMOPBridge)
+
+```{python}
+import warnings
+from omopbridge import RExecutionError, RWarning
+
+def py_error(name):
+    try:
+        r.eval(f"fails${name}()")
+    except RExecutionError as e:
+        return {"message": e.r_message, "classes": list(e.r_classes), "parent": (e.r_cause or {}).get("message", "")}
+
+def py_warn(level):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            result = r.eval(f"warns({level})")
+        except RExecutionError as e:
+            result = f"error: {e.r_message}"
+    return [result, len([w for w in caught if issubclass(w.category, RWarning)])]
+
+py_errors = {name: py_error(name) for name in ("plain", "classed", "nested")}
+py_warnings = [py_warn(level) for level in (-1, 0, 1, 2)]
+```
+:::
+
+```{r}
+same_error <- vapply(names(r_errors), function(n) {
+  a <- r_errors[[n]]; b <- py$py_errors[[n]]
+  identical(a$message, b$message) && identical(a$classes, unlist(b$classes)) && identical(a$parent, b$parent)
+}, NA)
+checks$errors <- yes(all(same_error))
+kable(data.frame(Error = names(r_errors), Message = gsub("\n", " ", vapply(r_errors, `[[`, "", "message")),
+                 Classes = vapply(r_errors, function(e) toString(e$classes), ""),
+                 Agreement = ifelse(same_error, "exact", "failed"), row.names = NULL), caption = "Errors keep R's message, classes and parent")
+```
+
+R's `options(warn = )` decides what a warning does, and OMOPBridge follows it. At 2, a warning must stop
+the analysis rather than return a result.
+
+```{r}
+py_result <- vapply(py$py_warnings, function(x) as.character(x[[1]]), "")
+py_count <- vapply(py$py_warnings, function(x) as.integer(x[[2]]), 0L)
+checks$warning_settings <- yes(identical(r_warn, py_result) && identical(py_count, c(0L, 1L, 1L, 0L)))
+kable(data.frame(`options(warn)` = c("-1 (hide)", "0 (default)", "1 (immediate)", "2 (make errors)"),
+                 `Native R` = r_warn, OMOPBridge = py_result, `Python warnings` = py_count, check.names = FALSE))
+```
 
 ## Timing (illustrative)
 
-Both sides call the same R code in the same process, so any difference is OMOPBridge's
-call and conversion overhead. These are five warm runs with alternating order: a
-sketch, not a benchmark.
+Both sides call the same R code in the same process, over five warm runs in alternating order. A
+difference is **not** a measurement of OMOPBridge's overhead: run order, garbage collection and whatever
+else the machine is doing also change these times. This is a sketch, not a benchmark.
 
 ```{python}
 def py_load():
@@ -304,11 +456,12 @@ kable(data.frame(Side = c("Native R", "OMOPBridge"), `Median seconds` = apply(ti
 ## Summary
 
 ```{r}
-kable(data.frame(Check = names(checks), Identical = unlist(checks)), row.names = FALSE,
+names(checks) <- gsub("_", " ", names(checks))
+kable(data.frame(Check = names(checks), Agreement = unlist(checks)), row.names = FALSE,
       caption = "Exploratory side-by-side checks in this document")
 ```
 
-All checks above are **exploratory**. For the formal comparison of nine OMOP packages,
+All checks above are **exploratory**. For the formal comparison of eleven OMOP packages,
 run in independent processes with documented tolerances and with the results that
 are not validated listed, see [`validation-report.qmd`](validation-report.qmd).
 

@@ -37,7 +37,7 @@
       "reason": "no Docker, no valid GitHub credentials, no library changes allowed"
     },
     {
-      "area": "OmopSketch example notebook (examples/03_database_characterisation.ipynb)",
+      "area": "OmopSketch functions shown in examples/03_using_omop_r_packages.ipynb",
       "status": "not_validated",
       "reason": "demonstrations; their functions are validated only through validation/benchmarks/omop_sketch"
     },
