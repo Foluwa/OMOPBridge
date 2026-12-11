@@ -13,7 +13,7 @@ warm-session calls). The parent records process wall time and peak RSS. The firs
 repetition also records each workflow's outputs, which are compared with
 ``validation.compare`` under the existing rules before any timing is interpreted.
 
-Nothing here is imported by ``omopbridge``. See docs/phase5-plan.md (5E) and ADR 0010.
+Nothing here is imported by ``omopbridge``. See docs/archive/phase5-plan.md (5E) and ADR 0010.
 """
 from __future__ import annotations
 
@@ -404,7 +404,7 @@ def run(config_path: Path = PERF / "perf.json", *, datasets: Optional[List[str]]
     (out / "report.json").write_text(redact(json.dumps(report, indent=2)))
     (out / "report.md").write_text(redact(markdown(report)))
     (results_root() / "performance" / "latest.json").write_text(json.dumps(
-        {"run_id": run_id, "report": str(out / "report.json")}, indent=2))
+        {"run_id": run_id, "report": f"{run_id}/report.json"}, indent=2))   # relative: portable
     return report
 
 
