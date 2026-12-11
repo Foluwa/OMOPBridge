@@ -1,0 +1,160 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - index.qmd
+    - validation.qmd
+    - citation.qmd
+    - contributing.md
+    - articles/*.ipynb
+    - reference/*.qmd
+
+# written by `make docs`
+metadata-files:
+  - _version.yml
+  - reference/_sidebar.yml
+
+website:
+  title: OMOPBridge
+  site-url: https://foluwa.github.io/OMOPBridge/
+  page-navigation: false
+  bread-crumbs: false
+  search:
+    location: navbar
+    type: textbox
+  navbar:
+    left:
+      - text: Reference
+        href: reference/index.qmd
+      - text: Articles
+        menu:
+          - text: "1 · Getting started"
+            href: articles/01_getting_started.ipynb
+          - text: "2 · Working with databases"
+            href: articles/02_working_with_databases.ipynb
+          - text: "3 · Using OMOP R packages"
+            href: articles/03_using_omop_r_packages.ipynb
+          - text: "4 · Results, plots and Shiny apps"
+            href: articles/04_results_plots_shiny.ipynb
+          - text: "5 · R and Python together"
+            href: articles/05_r_and_python_together.ipynb
+          - text: "6 · Environments and reproducibility"
+            href: articles/06_environments_reproducibility.ipynb
+          - text: "7 · Independent R sessions"
+            href: articles/07_independent_r_sessions.ipynb
+          - text: "8 · Case study: antibiotic utilisation"
+            href: articles/08_case_study_antibiotics.ipynb
+      - text: Validation
+        href: validation.qmd
+    right:
+      - icon: github
+        href: https://github.com/Foluwa/OMOPBridge
+        aria-label: OMOPBridge on GitHub
+  page-footer:
+    left: "Developed by Folu Akintola."
+    right: "Site built with [Quarto](https://quarto.org) and [quartodoc](https://machow.github.io/quartodoc/)."
+
+format:
+  html:
+    theme:
+      light: [default, light.scss]
+      dark: [default, dark.scss]
+    respect-user-color-scheme: true
+    css: [styles.css]
+    toc: true
+    code-overflow: wrap
+    grid:
+      sidebar-width: 290px
+      margin-width: 290px
+    language:
+      search-text-placeholder: Search for
+
+execute:
+  enabled: false        # never run code while building the website
+
+quartodoc:
+  package: omopbridge
+  source_dir: ..
+  style: pkgdown
+  renderer: {style: _renderer.py}
+  parser: numpy
+  dir: reference
+  title: Reference
+  sidebar: reference/_sidebar.yml
+  sections:
+    - title: Analytical execution
+      desc: Start here. `import_package` is all most people need.
+      contents:
+        - import_package
+        - configure
+        - diagnostics
+        - name: Runtime
+          members: [info, set_console, import_package]
+    - title: R expressions
+      desc: The methods of `omopbridge.r`, used as `r.eval(...)` or `r.expr(...)`.
+      contents:
+        - name: R
+    - title: R objects and conversion
+      desc: What R functions give you, and how to bring it into Python.
+      contents: [RObject, register_converter]
+    - title: R packages
+      desc: >
+        R functions are not listed here. For their own documentation, use Python's `help`,
+        as in `help(dplyr.filter)`.
+      contents: [Package, RFunction, install_package, InstallResult]
+    - title: Environments and reproducibility
+      desc: Private R libraries, package versions and lockfiles.
+      contents:
+        - Environment
+        - lock
+        - restore
+        - RestoreResult
+        - VersionSpec
+        - find_r_installations
+        - r_installation
+        - select_r
+        - RInstallation
+    - title: Introspection and compatibility
+      desc: Inspect a package, and compare its versions.
+      contents:
+        - snapshot
+        - compare
+        - compatibility.check
+        - compatibility.load_snapshot
+        - compatibility.save_snapshot
+        - compatibility.CompatibilityReport
+        - compatibility.Change
+        - validate_arguments
+        - annotate
+    - title: Independent R sessions
+      contents: [RSession]
+    - title: Scientific applications
+      contents: [ShinyApp]
+    - title: Research artifacts
+      contents: [OutputDirectory]
+    - title: Exceptions and warnings
+      desc: All exceptions derive from `OMOPBridgeError`.
+      contents:
+        - OMOPBridgeError
+        - RExecutionError
+        - RWarning
+        - RSessionError
+        - ShinyAppError
+        - PackageNotFoundError
+        - PackageLoadError
+        - PackageDependencyError
+        - PackageVersionError
+        - VersionConflictError
+        - PackageVerificationError
+        - PackageInstallError
+        - ExportNotFoundError
+        - AmbiguousNameError
+        - ArgumentError
+        - ConversionError
+        - IntegerOverflowError
+        - InvalidHandleError
+        - RuntimeUnavailableError
+        - RuntimeSelectionError
+        - RuntimeStateError
+        - CompatibilityError
+        - CompatibilityWarning

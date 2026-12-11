@@ -1,0 +1,64 @@
+---
+title: Validation
+---
+
+OMOPBridge should give the same answer as R. This page says how that is checked, and what has **not** been
+checked.
+
+## How results are compared
+
+Each test analysis runs twice, in **separate processes**, each with its own database: once in native R and
+once through OMOPBridge. Every table is then compared: its columns, its types and every value.
+
+| Outcome | Meaning |
+|---|---|
+| exact | every value is the same |
+| equivalent | only decimal numbers differ, within a stated tolerance |
+| failed | anything else |
+| not validated | not run |
+
+The method is set out in the
+[equivalence methodology](https://github.com/Foluwa/OMOPBridge/blob/main/docs/decisions/0009-equivalence-methodology.md).
+
+## OMOP R packages compared with native R
+
+CodelistGenerator, CohortCharacteristics, CohortConstructor, CohortSurvival, DrugUtilisation,
+IncidencePrevalence, OmopSketch, OmopStudyBuilder, PatientProfiles, TreatmentPatterns and visOmopResults.
+
+Selected functions are tested, not every one. Each package's
+[benchmark](https://github.com/Foluwa/OMOPBridge/tree/main/validation/benchmarks) lists what was and was not.
+
+## Where it has been tested
+
+| | |
+|---|---|
+| **Computers** | macOS (Apple silicon) and Linux (Ubuntu) |
+| **Python** | 3.9 and 3.12 |
+| **R** | 4.5 and 4.6 |
+| **Databases** | DuckDB; PostgreSQL 17 for selected workflows |
+
+## Converting values
+
+Dates, missing values, large whole numbers and other R types are covered by a
+[conversion contract](https://github.com/Foluwa/OMOPBridge/blob/main/docs/conversion-compatibility.md).
+It states which conversions are exact, which have limits, and which are refused.
+
+## Not validated
+
+- Databases other than DuckDB and PostgreSQL, and real (non-synthetic) patient data.
+- Populations above one million people.
+- How plots and tables *look*. Their data and types are compared, not the picture.
+- Analyses needing Java, apart from selected tests on Linux.
+
+The full list is in
+[status.json](https://github.com/Foluwa/OMOPBridge/blob/main/validation/status.json).
+
+## Performance
+
+Timings have been measured on synthetic data of up to one million people, on one computer. They are not a
+promise about other computers or databases. Larger tests are planned.
+
+## Seeing it side by side
+
+The [benchmark report](https://github.com/Foluwa/OMOPBridge/blob/main/examples/benchmark.qmd) runs R and
+OMOPBridge next to each other. It is a demonstration, not formal evidence.

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 230" role="img" aria-label="OMOPBridge logo">
+  <polygon points="100,5 195,60 195,170 100,225 5,170 5,60" fill="#1f3b6f" stroke="#f2b632" stroke-width="9" stroke-linejoin="round"/>
+  <g fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round">
+    <path d="M38 118 H162"/>
+    <path d="M38 118 Q100 48 162 118"/>
+    <path d="M69 95 V118 M100 84 V118 M131 95 V118" stroke-width="4"/>
+    <path d="M52 118 V138 M148 118 V138"/>
+  </g>
+  <g font-family="Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle">
+    <text x="45" y="84" font-size="22" fill="#f2b632">Py</text>
+    <text x="155" y="84" font-size="22" fill="#f2b632">R</text>
+    <text x="100" y="168" font-size="24" fill="#ffffff">OMOP</text>
+    <text x="100" y="192" font-size="20" fill="#ffffff">Bridge</text>
+  </g>
+</svg>

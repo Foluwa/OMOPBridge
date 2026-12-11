@@ -1,0 +1,17 @@
+---
+title: Citing OMOPBridge
+toc: false
+---
+
+OMOPBridge has no published paper, DOI or stable release yet. Until it does, please name the version you
+used and link to the source:
+
+> Akintola F. *OMOPBridge: Universal Python access to installed R packages*. Version 0.1.0.
+> <https://github.com/Foluwa/OMOPBridge>
+
+**Please also cite the R packages** that did the analysis. R can tell you how:
+
+```python
+from omopbridge import r
+print(r.eval('citation("CohortConstructor")', convert="preserve"))
+```

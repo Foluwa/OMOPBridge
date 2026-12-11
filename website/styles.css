@@ -1,0 +1,25 @@
+/* Version number beside the name */
+.navbar .version { font-size: 0.75em; opacity: 0.7; margin-left: 0.25em; }
+
+/* Home page: logo beside the title, and the panel on the right */
+.home-title { display: flex; justify-content: space-between; align-items: flex-start;
+              border-bottom: 1px solid var(--bs-border-color); padding-bottom: 0.5rem; }
+.home-title img { width: 110px; margin-bottom: 0; }
+.home-panel, .home-panel p { font-size: 1rem; color: inherit; }
+.home-panel h2 { font-size: 1.25rem; border: 0; margin: 1.5rem 0 0.5rem; padding: 0; color: inherit; opacity: 1; }
+.home-panel p { margin-bottom: 0.5rem; }
+.home-panel img { margin-bottom: 0.3rem; }
+h2 { border-bottom: 0; }
+
+/* On phones, the panel goes below the text */
+@media (max-width: 767px) {
+  main:has(.home-panel) { display: flex; flex-direction: column; padding: 0 1rem; }
+  main > .home-panel, main > *:has(> .home-panel) { order: 1; }
+}
+
+/* Dark mode: printed results, and tables and plots that R saved on a light background */
+.quarto-dark .cell-output pre, .quarto-dark .cell-output pre code { color: var(--bs-body-color); }
+.quarto-dark .cell-output-display img { background: #fff; padding: 0.25rem; border-radius: 4px; }
+.quarto-dark .gt_table { background: #fff !important; }
+.quarto-dark .gt_table * { color: #212529 !important; }
+.quarto-dark .gt_table tbody td, .quarto-dark .gt_table tbody th { background: #fff !important; }

@@ -1,0 +1,97 @@
+---
+pagetitle: OMOPBridge
+toc: false
+---
+
+<h1 class="home-title">OMOPBridge <img src="images/logo.svg" alt="OMOPBridge logo"></h1>
+
+::: {.column-margin .home-panel}
+## Links
+[Browse source code](https://github.com/Foluwa/OMOPBridge)
+
+[Report a bug](https://github.com/Foluwa/OMOPBridge/issues)
+
+[Contributing](contributing.md)
+
+## License
+Not yet chosen
+
+## Citation
+[Citing OMOPBridge](citation.qmd)
+
+## Developers
+Folu Akintola\
+[Author, maintainer]{.text-muted} [![ORCID](images/orcid.svg){width=18}](https://orcid.org/0000-0002-0588-2298)
+
+## Dev status
+[![Full Linux test run](https://github.com/Foluwa/OMOPBridge/actions/workflows/rsession.yml/badge.svg)](https://github.com/Foluwa/OMOPBridge/actions/workflows/rsession.yml)\
+[![Scientific validation run](https://github.com/Foluwa/OMOPBridge/actions/workflows/validation.yml/badge.svg)](https://github.com/Foluwa/OMOPBridge/actions/workflows/validation.yml)\
+![Python 3.9 or later](https://img.shields.io/badge/python-%E2%89%A5%203.9-blue)\
+![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange)
+:::
+
+The **OMOPBridge** package lets you use R packages from Python, including the packages for studies on the
+OMOP Common Data Model (CDM). It runs the **original** R functions in your own R installation, so results
+come from packages researchers already trust.
+
+Any installed R package works, with no wrapper to write. Large databases stay where they are: queries run
+in the database, and only the results you ask for come into Python.
+
+## Installation
+
+You need [R](https://cran.r-project.org) 4 or later and Python 3.9 or later. Install OMOPBridge from GitHub:
+
+```bash
+pip install "omopbridge[pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"
+```
+
+Then check that Python can find your R:
+
+```bash
+omopbridge doctor
+```
+
+## Quick start
+
+`import_package()` loads an R package. Call its functions as you would in R:
+
+```python
+from omopbridge import import_package, r
+
+omock = import_package("omock")
+dplyr = import_package("dplyr")
+
+cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
+
+people = dplyr.filter(cdm["person"], r.expr("year_of_birth >= 1950"))
+counts = dplyr.count(people, r.expr("gender_concept_id"))
+```
+
+`counts` is still a database query. Collect it when you want the answer:
+
+```python
+dplyr.collect(counts).to_pandas()
+```
+
+This example needs the R packages omock, dplyr, dbplyr and duckdb, and uses synthetic data.
+
+## Getting help
+
+R's own documentation works in Python, for any R function:
+
+```python
+help(dplyr.filter)
+```
+
+New to OMOPBridge? Start with [Getting started](articles/01_getting_started.ipynb).
+
+## What you can do
+
+| | |
+|---|---|
+| Work with databases without loading them | [Working with databases](articles/02_working_with_databases.ipynb) |
+| Combine the OMOP R packages | [Using OMOP R packages](articles/03_using_omop_r_packages.ipynb) |
+| Make tables, plots and Shiny apps | [Results, plots and Shiny apps](articles/04_results_plots_shiny.ipynb) |
+| Move between R and pandas | [R and Python together](articles/05_r_and_python_together.ipynb) |
+| Fix package versions for a study | [Environments and reproducibility](articles/06_environments_reproducibility.ipynb) |
+| Run several analyses at once | [Independent R sessions](articles/07_independent_r_sessions.ipynb) |
