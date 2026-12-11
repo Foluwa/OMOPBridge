@@ -51,7 +51,10 @@ validation-results/
 Performance_Todo_64GB.md
 
 # Local working notes (never committed)
+examples.zip
+*.log
 DATA_Conversion.md
+Paper.md
 notes.md
 
 # The documentation website: made by `make docs`
@@ -59,5 +62,6 @@ website/_site/
 website/articles/
 website/reference/
 website/contributing.md
+website/user-guide.md
 website/_version.yml
 website/objects.json

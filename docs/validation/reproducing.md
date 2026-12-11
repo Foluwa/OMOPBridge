@@ -11,6 +11,19 @@ Every run writes a machine-readable manifest of exactly what was used (section 6
 Results produced on the development machine (macOS arm64, R 4.5.2, Python 3.9.6,
 rpy2 3.6.9; 2026-12-04/05) are referenced throughout.
 
+## In short
+
+```bash
+make validate                                  # every benchmark: native R vs OMOPBridge, compared
+make validate BENCHMARKS="cohort_constructor"  # one or more benchmarks (names: validation/benchmarks/)
+make validate-report                           # the readable report, from the latest results; runs no analysis
+make validate-clean                            # delete raw outputs; reports, failed runs and timings stay
+```
+
+The sections below set up what these need: Python, R, the locked R packages and the datasets.
+Each run writes `validation-results/<benchmark>/<run-id>/`. `latest.json` names the newest run relative to
+itself, so results stay readable when the repository moves.
+
 ## 1. Code and Python environment
 
 ```bash

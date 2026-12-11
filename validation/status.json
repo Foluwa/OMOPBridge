@@ -14,7 +14,7 @@
     {
       "area": "Populations above 1M persons, other record densities and real (non-synthetic) CDMs",
       "status": "not_validated",
-      "reason": "Phase 5E showed equivalent outputs on synthetic omock data from 10k to 1M persons at about 4 clinical records per person, and on GiBleed (about 80 per person). The 10M run (needs about 32 GB RAM; docs/reproducing.md section 7), denser synthetic data and real CDMs have not been run"
+      "reason": "Phase 5E showed equivalent outputs on synthetic omock data from 10k to 1M persons at about 4 clinical records per person, and on GiBleed (about 80 per person). The 10M run (needs about 32 GB RAM; docs/validation/reproducing.md section 7), denser synthetic data and real CDMs have not been run"
     },
     {
       "area": "Plots, htmlwidgets and gt tables (ggplot2, plotly, reactable, gt)",

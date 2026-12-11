@@ -1,7 +1,7 @@
 # Pythonic analytics extension: implementation report
 
 Date: 2026-12-07. Base: Phase 5G.2, commit `a7ca1f8`. Decisions, evidence and limits:
-[ADR 0012](../decisions/0012-pythonic-analytics.md). **Not committed; awaiting checkpoint
+[ADR 0012](../../decisions/0012-pythonic-analytics.md). **Not committed; awaiting checkpoint
 approval.**
 
 ## Delivered

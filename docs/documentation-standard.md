@@ -83,10 +83,10 @@ Put long explanations in one place and link to them. These already have a home:
 
 | Topic | Where |
 |---|---|
-| Converting values between R and Python | [conversion-compatibility.md](conversion-compatibility.md) |
+| Converting values between R and Python | [conversion-compatibility.md](validation/conversion-compatibility.md) |
 | Independent R sessions, stopping work, database queries that continue | [ADR 0014](decisions/0014-rsession.md) |
 | Java and reticulate | [ADR 0013](decisions/0013-jvm-and-reticulate-boundaries.md) |
-| Errors and warnings from R | [r-eval-condition-capture.md](audits/r-eval-condition-capture.md) |
+| Errors and warnings from R | [r-eval-condition-capture.md](validation/reports/r-eval-condition-capture.md) |
 
 Write names in plain code style (``` ``import_package`` ```), not `:func:` or `:class:`, which some website
 tools show as raw text. List closely related functions under **See Also**.

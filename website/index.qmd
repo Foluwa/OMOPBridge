@@ -83,7 +83,8 @@ R's own documentation works in Python, for any R function:
 help(dplyr.filter)
 ```
 
-New to OMOPBridge? Start with [Getting started](articles/01_getting_started.ipynb).
+New to OMOPBridge? Start with [Getting started](articles/01_getting_started.ipynb), then the
+[user guide](user-guide.md).
 
 ## What you can do
 

@@ -1,4 +1,4 @@
-# Workstation experiment 8a on a GitHub-hosted Linux runner (docs/feasibility/linux-experiment-8a.md):
+# Workstation experiment 8a on a GitHub-hosted Linux runner (docs/validation/reports/linux-experiment-8a.md):
 # Java-based OHDSI packages and reticulate through OMOPBridge's embedded R, compared with
 # native R on the same runner, same package versions and same GiBleed copy.
 #

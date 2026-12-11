@@ -753,3 +753,180 @@ Implement all interchange through the existing conversion engine, not a separate
 Implement integration tests demonstrating native Python model training using data extracted through OMOPBridge, and bidirectional exchange of supported analytical results between Python and R.
 
 Maintain scientific reproducibility, privacy, security and methodological transparency throughout the interoperability process.
+
+
+
+_______ EXTRAS _____
+I agree. That gives OMOPBridge a much clearer scientific and engineering objective. We are not trying to replace R or compete with the analytical packages developed by OHDSI and DARWIN EU. We are trying to remove the language barrier without compromising the underlying scientific methodology.
+
+**OMOPBridge should prioritise scientific fidelity, reproducibility and scalability.**
+
+## **1. Our core principles**
+
+| Principle           | What it means for OMOPBridge                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Scientific fidelity | Equivalent inputs and analytical environments should produce equivalent results in native R and OMOPBridge. |
+| No reimplementation | Execute original R analytical functions rather than rewriting their algorithms.                             |
+| Scalability         | Support large observational health databases without unnecessarily transferring data into Python memory.    |
+| Universality        | Support existing and future R packages without writing individual Python wrappers.                          |
+| Reproducibility     | Preserve package versions, dependencies, runtime configuration and study parameters.                        |
+| Interoperability    | Enable researchers to combine established R methodologies with the Python ecosystem.                        |
+| Maintainability     | Let upstream package maintainers remain responsible for their analytical implementations.                   |
+
+## **2. Scientific fidelity should be our primary acceptance criterion**
+
+**Identical study protocol**
+
+Same dataset, cohort definitions, parameters and package versions
+
+**Native R**
+
+Original R study script
+
+**OMOPBridge**
+
+Python study script
+
+Original R packages
+
+Original R packages
+
+Result A
+
+Result B
+
+## **Result A = Result B**
+
+Scientific equivalence within predefined numerical tolerances
+
+Our validation targets should include:
+
+| Metric                     | Target                                |
+| -------------------------- | ------------------------------------- |
+| Patient counts             | Exact match                           |
+| Cohort membership          | Exact match                           |
+| Cohort start and end dates | Exact match                           |
+| Cohort attrition           | Exact match                           |
+| Concept sets               | Exact match                           |
+| Incidence numerators       | Exact match                           |
+| Person-time denominators   | Equivalent within numerical tolerance |
+| Survival estimates         | Equivalent within numerical tolerance |
+| Confidence intervals       | Equivalent within numerical tolerance |
+| Missing values             | Preserved                             |
+| Data types                 | Semantically preserved                |
+
+These should become formal acceptance criteria, not just exploratory tests.
+
+## **3. Scalability is equally important**
+
+OMOPBridge should not load an entire OMOP database into Python or R memory when the original packages support database-side computation.
+
+**Python / OMOPBridge**
+
+Orchestration and study configuration
+
+**Original R analytical packages**
+
+CDMConnector · dbplyr · DBI
+
+SQL queries ↓ ↑ Analytical results
+
+**OMOP database**
+
+Computation remains close to the data where supported
+
+This means a Python application could orchestrate a study involving millions of patients without necessarily loading millions of patient records into memory.
+
+### **Proposed scalability benchmarks**
+
+| Dataset size        | Purpose                         |
+| ------------------- | ------------------------------- |
+| 2,694 patients      | GiBleed baseline                |
+| 10,000 patients     | Small-scale validation          |
+| 100,000 patients    | Medium-scale validation         |
+| 1 million patients  | Large-scale validation          |
+| 10 million patients | Production-scale stress testing |
+
+At each level, we should measure execution time, peak memory, database query performance, conversion overhead and scientific equivalence.
+
+These are proposed benchmark targets, not demonstrated capacity yet.
+
+## **4. Reproduce an existing published study**
+
+I think this should eventually become the centrepiece of our research paper.
+
+Rather than only demonstrating that OMOPBridge can call individual R functions, we should select an existing observational study with publicly available analytical code and accessible data, then:
+
+1. Reproduce the study using its original R implementation.
+2. Execute the equivalent workflow through OMOPBridge.
+3. Compare every intermediate and final analytical result.
+4. Measure execution time and resource consumption.
+5. Demonstrate integration with native Python analytical tools.
+
+That would provide substantially stronger evidence than simply reporting hundreds of passing unit tests.
+
+## **5. How we should position OMOPBridge**
+
+I would use the following as our working project description:
+
+> **OMOPBridge is a universal Python–R interoperability framework designed to enable scientifically faithful, reproducible and scalable execution of established R analytical methodologies within Python, without reimplementing their underlying algorithms. The OMOP ecosystem serves as its primary domain for validation.**
+
+A potential research paper title:
+
+**OMOPBridge: Scientifically Faithful and Scalable Execution of R-Based Observational Health Analytics in Python**
+
+## **6. What success looks like**
+
+We do not necessarily need to be faster than native R. Since we execute the original R functions, some interoperability overhead is expected.
+
+Our objective should be:
+
+- Equivalent scientific results.
+- Minimal interoperability overhead.
+- Comparable scalability to native R.
+- Seamless integration with Python.
+- No duplication of analytical algorithms.
+
+One important distinction is that reproducing an R result establishes **computational fidelity**, not necessarily the clinical or methodological correctness of the original study.
+
+Nevertheless, this is a much stronger and more focused direction for OMOPBridge. I would make scientific equivalence and scalability the two primary evaluation criteria throughout the remaining implementation phases.
+
+
+**Short answer:** native R gets the same doubles from the same code, so OMOPBridge is converting faithfully. OMOPBridge shouldn't change this internally, though there's a safe opt-in option.
+
+## Why it happens
+
+1. **DuckDB counts are 64-bit integers.** `COUNT(*)` has the SQL type `BIGINT`. I checked: `typeof(COUNT(*))` returns `"BIGINT"`.
+2. **R has no native 64-bit integer type.** Its `integer` is 32-bit (maximum 2,147,483,647), so every R database driver has to decide how to represent `BIGINT`.
+3. **The duckdb R driver defaults to doubles.** Its `bigint` argument defaults to `"numeric"`, which I confirmed in its signature. The alternative is `"integer64"`, from the `bit64` package, which is exact.
+4. **OMOPBridge converts what R returns.** An R double becomes a pandas `float64`, so `2694` displays as `2694.0`.
+
+The same code in native R, with no Python involved:
+
+```
+DBI::dbGetQuery(con, "SELECT COUNT(*) AS n")          ->  n: num 1
+dplyr::collect(dplyr::count(cdm$person))   (GiBleed)  ->  n: num 2694
+dbConnect(duckdb(), bigint = "integer64")             ->  n: integer64 1
+```
+
+The in-memory CDM in notebook 02 gave plain integers because there `dplyr::count()` runs in R, and R counts with 32-bit integers. The DuckDB CDM counts in SQL, which returns `BIGINT`.
+
+**It isn't a data-loss bug in practice.** Doubles hold every whole number exactly up to 2^53 (about 9 × 10^15). Precision only goes beyond that: `2^53 + 1` comes back as `9007199254740992`. Ordinary OMOP counts are nowhere near that limit, but 64-bit identifiers can be, which is why the Phase 5B tests and notebook 02 use `integer64`.
+
+## Should OMOPBridge fix it internally?
+
+I'd recommend against all three ways it could be "fixed" inside OMOPBridge:
+
+| Option | Problem |
+|---|---|
+| Change the driver's default `bigint` | The R code would then behave differently from native R. That breaks the central promise, confirmed by the validation framework, that OMOPBridge gives the same results as native R. It would also mean package-specific behaviour for duckdb, RPostgres and other drivers. |
+| Convert whole-number doubles to `Int64` in Python | That's a guess. A double that happens to be whole (a dose of `2.0`, a mean of `3.0`) isn't an integer. Data types would change depending on the values. |
+| Inspect the SQL type and convert later | By the time R hands the result over, the `BIGINT` type information is gone. Only the driver knows it, so the driver argument is the right place. |
+
+## What can be done without breaking equivalence
+
+1. **Document it.** Done: notebook 02 explains it. I'd add a line to the main README's conversion section saying `BIGINT` follows the driver's `bigint` setting, and to use `"integer64"` for exact 64-bit values.
+2. **Keep integer64 exact.** It already is: OMOPBridge converts `integer64` to Python `int` or pandas `Int64` exactly, with no rounding. That's what the notebook relies on.
+3. **Optional, per project:** if someone wants whole-number counts to display as integers, the existing `register_converter` hook lets a project add its own rule. That's an explicit choice by the user, not a default.
+
+My recommendation is option 1, the README line, plus leaving the behaviour as it is. It's correct, and it matches native R. Want me to add that README line?

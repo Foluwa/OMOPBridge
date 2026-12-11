@@ -6,6 +6,7 @@ project:
     - validation.qmd
     - citation.qmd
     - contributing.md
+    - user-guide.md
     - articles/*.ipynb
     - reference/*.qmd
 
@@ -17,6 +18,7 @@ metadata-files:
 website:
   title: OMOPBridge
   site-url: https://foluwa.github.io/OMOPBridge/
+  favicon: images/favicon.png
   page-navigation: false
   bread-crumbs: false
   search:
@@ -24,6 +26,8 @@ website:
     type: textbox
   navbar:
     left:
+      - text: User guide
+        href: user-guide.md
       - text: Reference
         href: reference/index.qmd
       - text: Articles
@@ -63,6 +67,7 @@ format:
     css: [styles.css]
     toc: true
     code-overflow: wrap
+    code-copy: true
     grid:
       sidebar-width: 290px
       margin-width: 290px

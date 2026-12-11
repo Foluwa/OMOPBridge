@@ -1,8 +1,8 @@
 # ADR 0013 — Support boundaries: Java-based packages and reticulate in embedded R
 
 Status: accepted (Phase 9 closeout, 2026-12-10). Evidence:
-[`docs/feasibility/analytical-feasibility-stage2.md`](../feasibility/analytical-feasibility-stage2.md)
-(macOS arm64) and [`docs/feasibility/linux-experiment-8a.md`](../feasibility/linux-experiment-8a.md)
+[`docs/feasibility/analytical-feasibility-stage2.md`](../validation/reports/analytical-feasibility-stage2.md)
+(macOS arm64) and [`docs/feasibility/linux-experiment-8a.md`](../validation/reports/linux-experiment-8a.md)
 (Linux).
 
 ## Context

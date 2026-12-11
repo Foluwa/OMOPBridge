@@ -86,10 +86,10 @@ in the Git history (commit `8797d17`); older documents use those numbers.
 Only the validation report is scientific equivalence evidence. The benchmarks are in
 [`validation/benchmarks/`](../validation/benchmarks/). Areas that are not validated are
 listed in [`validation/status.json`](../validation/status.json) and the
-[Phase 5C record](../docs/phase5-plan.md#5c-record-verified-2026-12-04). Formal
+[Phase 5C record](../docs/archive/phase5-plan.md#5c-record-verified-2026-12-04). Formal
 performance and scalability benchmarking (Phase 5E) is complete. Its method is in
 [ADR 0010](../docs/decisions/0010-performance-methodology.md), its results are in the
-[5E record](../docs/phase5-plan.md#5e-record-verified-2026-12-05) and the validation
+[5E record](../docs/archive/phase5-plan.md#5e-record-verified-2026-12-05) and the validation
 report, and the commands are in [`validation/README.md`](../validation/README.md).
 
 ## Current limitations
@@ -98,7 +98,7 @@ Some results look different from what a Python user might expect because they fo
 R exactly: database counts as doubles, R integer vs double, results kept as R objects,
 `...` keywords, lazy tables, package datasets, and dates far in the past. These are
 explained, with the OMOPBridge code that handles each, in the main README:
-[Behaviour that follows R](../README.md#behaviour-that-follows-r-common-surprises).
+[Behaviour that follows R](../docs/user-guide.md#behaviour-that-follows-r-common-surprises).
 
 
 - **PostgreSQL** is validated for selected workflows (see the main README), not in these notebooks.
@@ -114,7 +114,7 @@ explained, with the OMOPBridge code that handles each, in the main README:
 - **Packages with compiled code** need a working R build toolchain to install from
   source.
 - **R syntax without a Python equivalent yet** (generic improvements on the
-  [roadmap](../docs/phase5-plan.md#future-generic-interoperability-improvements)):
+  [roadmap](../docs/archive/phase5-plan.md#future-generic-interoperability-improvements)):
   - `cdm$x <- value`: use `base["[[<-"](cdm, "x", value)`.
   - `+` between ggplot layers: use `base["+"](plot, layer)`.
 

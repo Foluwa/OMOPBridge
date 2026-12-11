@@ -1,8 +1,8 @@
 # Phase 5G.1 implementation report: backend abstraction and dependency isolation
 
 Date: 2026-12-06. Starting point: commit `e3960ce`. Branch `phase5g1` (worktree), **not
-committed, awaiting review**. Design: [`docs/phase5g-backend-abstraction-proposal.md`](../phase5g-backend-abstraction-proposal.md);
-decision record: [ADR 0011](../decisions/0011-backend-contract.md).
+committed, awaiting review**. Design: [`docs/phase5g-backend-abstraction-proposal.md`](../../archive/phase5g-backend-abstraction-proposal.md);
+decision record: [ADR 0011](../../decisions/0011-backend-contract.md).
 
 **Scope:**
 - **Done:** a mechanical refactor only.

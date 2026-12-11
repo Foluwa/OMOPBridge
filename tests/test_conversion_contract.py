@@ -70,6 +70,6 @@ def test_contract_is_backend_independent():
 
 
 def test_generated_documentation_is_current():
-    doc = (ROOT / "docs" / "conversion-compatibility.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "validation" / "conversion-compatibility.md").read_text(encoding="utf-8")
     assert doc == contract.render_markdown(), \
         "regenerate: python tests/conversion_contract.py --markdown docs/conversion-compatibility.md"

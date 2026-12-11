@@ -1,7 +1,7 @@
 # ADR 0012 — Pythonic analytics on R's own machinery
 
 Status: accepted for review (2026-12-07) · Proposal:
-[`docs/proposals/pythonic-analytics-extension.md`](../proposals/pythonic-analytics-extension.md)
+[`docs/proposals/pythonic-analytics-extension.md`](../archive/pythonic-analytics-extension.md)
 · Principles: master plan §8a.
 
 ## Context

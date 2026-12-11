@@ -84,7 +84,7 @@ HOME = re.compile(r"(?<![\w.~/-])(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+)"
 
 @pytest.mark.parametrize("pattern", ["examples/*.ipynb", "examples/*.qmd", "examples/README.md",
                                      "validation/**/*.json", "validation/**/*.R", "docs/**/*.md",
-                                     "README.md"])   # Performance_Todo_64GB.md is local-only (git-ignored)
+                                     "README.md"])
 def test_committed_artefacts_contain_no_credentials_or_home_paths(pattern):
     files = [f for f in ROOT.glob(pattern) if f.is_file()]
     assert files, pattern

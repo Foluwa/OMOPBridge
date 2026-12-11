@@ -86,7 +86,7 @@ def _package_checks(name: str, r_home: Optional[str], environment: Any, smoke: O
               "timeout": f"no result within {timeout:.0f} s",
               "shutdown_hang": "loaded, but the process could not exit (an exit finalizer did not return)"}[rec["outcome"]]
     out.append(_check(f"package:{name}:embedded_load", OK if rec["outcome"] == "ok" else ERROR, redact(detail),
-                      "" if rec["outcome"] == "ok" else "see docs/audits/package-health-audit.md; "
+                      "" if rec["outcome"] == "ok" else "see docs/validation/reports/package-health-audit.md; "
                       "loading compatibility only, not functional validation"))
     return out
 

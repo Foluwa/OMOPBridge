@@ -14,13 +14,34 @@ repo = website.parent
 github = "https://github.com/Foluwa/OMOPBridge/blob/main/"
 
 
-def without_interactive_plots(text):
-    """An interactive plot is a file made when a notebook runs, so the website does not have it."""
+COLAB = "https://colab.research.google.com/github/Foluwa/OMOPBridge/blob/main/examples/"
+COLAB_LIMITS = {"04_results_plots_shiny.ipynb": " The Shiny app starts inside Colab, so its address does "
+                "not open from your browser; the rest of the notebook works."}
+
+
+def as_article(text, name):
+    """The notebook as a website article: links to GitHub and Colab, saved outputs only."""
     notebook = json.loads(text)
     for cell in notebook["cells"]:
         for output in cell.get("outputs", []):
-            if "<iframe" in "".join(output.get("data", {}).get("text/html", "")):
+            data = output.get("data", {})
+            # an interactive plot is a file made when the notebook runs: the website does not have it
+            if "<iframe" in "".join(data.get("text/html", "")):
                 output["data"] = {"text/plain": ["(Run the notebook to see the interactive plot.)"]}
+            # warnings name the kernel's temporary file, which says nothing to a reader
+            if "text" in output:
+                output["text"] = [re.sub(r"/(?:private/)?var/folders/\S+?/ipykernel_\d+/\d+\.py", "<cell>", line)
+                                  for line in output["text"]]
+    links = [
+        '::: {.callout-note appearance="simple"}\n',
+        f"[View on GitHub]({github}examples/{name}) · [Open in Colab]({COLAB}{name})\n\n",
+        "The results shown were saved when the notebook was last run in the repository. Building this "
+        "website does not run it, so they are not new evidence about the current version.\n\n",
+        "Its first cells install OMOPBridge and the R packages it needs, skipping anything already "
+        "installed, so it also runs in Colab (see [Google Colab](../user-guide.html#google-colab))."
+        + COLAB_LIMITS.get(name, "") + "\n",
+        ":::\n"]
+    notebook["cells"].insert(1, {"cell_type": "markdown", "metadata": {}, "source": links})
     return json.dumps(notebook, indent=1)
 
 
@@ -28,7 +49,7 @@ def collect(source, target, links_to_github):
     """Copy a page, pointing links at GitHub when they lead outside the website."""
     text = source.read_text(encoding="utf-8")
     if source.suffix == ".ipynb":
-        text = without_interactive_plots(text)
+        text = as_article(text, source.name)
     for link in links_to_github:
         text = text.replace(f"]({link}", f"]({github}{links_to_github[link]}")
     target.parent.mkdir(exist_ok=True)
@@ -43,8 +64,20 @@ for notebook in sorted((repo / "examples").glob("*.ipynb")):
 
 # the guide for contributors
 collect(repo / "docs" / "documentation-standard.md", website / "contributing.md",
-        {"decisions/": "docs/decisions/", "audits/": "docs/audits/",
-         "conversion-compatibility.md": "docs/conversion-compatibility.md"})
+        {"decisions/": "docs/decisions/", "validation/": "docs/validation/"})
+
+# the user guide: links that leave docs/ go to GitHub
+def to_github(text):
+    """Point relative links (outside code) at GitHub, as seen from docs/."""
+    link = re.compile(r"\]\((?!https?:|#|mailto:)([^)\s]+)\)")
+    parts = re.split(r"(```.*?```|`[^`\n]*`)", text, flags=re.S)
+    return "".join(part if part.startswith("`") else link.sub(
+        lambda m: "](" + github + os.path.normpath("docs/" + m.group(1)).replace(os.sep, "/") + ")", part)
+        for part in parts)
+
+
+guide = (repo / "docs" / "user-guide.md").read_text(encoding="utf-8")
+(website / "user-guide.md").write_text(to_github(guide), encoding="utf-8")
 
 # the version shown at the top of every page
 version = re.search(r'^version = "(.+)"', (repo / "pyproject.toml").read_text(), re.M).group(1)
@@ -53,5 +86,9 @@ version = re.search(r'^version = "(.+)"', (repo / "pyproject.toml").read_text(),
 
 # the reference pages, from the docstrings
 shutil.rmtree(website / "reference", ignore_errors=True)
-subprocess.run(["quartodoc", "build"], cwd=website, check=True,
+import importlib.util
+import sys
+if importlib.util.find_spec("quartodoc") is None:
+    sys.exit("quartodoc is not installed for this Python. Run `make docs-setup` once, then `make docs`.")
+subprocess.run([sys.executable, "-m", "quartodoc", "build"], cwd=website, check=True,
                env={**os.environ, "PYTHONPATH": str(repo)})

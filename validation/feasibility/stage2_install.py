@@ -1,6 +1,6 @@
 """Stage 2 feasibility installs into the isolated environment library.
-Requires JAVA_HOME (a user-owned JDK; see docs/feasibility/analytical-feasibility-stage2.md).
-On macOS these are CRAN binaries; on Linux (experiment 8a, docs/feasibility/linux-experiment-8a.md)
+Requires JAVA_HOME (a user-owned JDK; see docs/validation/reports/analytical-feasibility-stage2.md).
+On macOS these are CRAN binaries; on Linux (experiment 8a, docs/validation/reports/linux-experiment-8a.md)
 CRAN serves sources, so a working compiler toolchain (or a binary repository such as P3M) is
 needed. jsonlite (result records), duckdb (DatabaseConnector's DuckDB driver) and reticulate
 (PatientLevelPrediction's Python models; scikit-learn in the Python environment) are listed

@@ -1,4 +1,4 @@
-"""Pythonic analytics extension (docs/proposals/pythonic-analytics-extension.md):
+"""Pythonic analytics extension (docs/archive/pythonic-analytics-extension.md):
 RObject.pipe, safe value binding in r.expr, reusable R language objects, database-side
 materialisation in an explicit write schema, and the DBI batched-retrieval pattern.
 

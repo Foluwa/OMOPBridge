@@ -1,7 +1,7 @@
 # ADR 0011 — Backend contract and rpy2 isolation (Phase 5G.1)
 
 Status: accepted (Phase 5G.1, 2026-12-06) · Proposal:
-[`docs/phase5g-backend-abstraction-proposal.md`](../phase5g-backend-abstraction-proposal.md)
+[`docs/phase5g-backend-abstraction-proposal.md`](../archive/phase5g-backend-abstraction-proposal.md)
 
 ## Context
 Before Phase 5G, rpy2 was imported in `runtime.py`, and its objects (`rt.ri`, `rt.ro`, NA

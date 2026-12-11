@@ -40,7 +40,7 @@ Selected functions are tested, not every one. Each package's
 ## Converting values
 
 Dates, missing values, large whole numbers and other R types are covered by a
-[conversion contract](https://github.com/Foluwa/OMOPBridge/blob/main/docs/conversion-compatibility.md).
+[conversion contract](https://github.com/Foluwa/OMOPBridge/blob/main/docs/validation/conversion-compatibility.md).
 It states which conversions are exact, which have limits, and which are refused.
 
 ## Not validated

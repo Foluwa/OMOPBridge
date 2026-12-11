@@ -76,7 +76,7 @@ jobs:
           from omopbridge import Environment
           repos = [os.environ["RSPM"]] if os.environ.get("RSPM") else []
           env = Environment("feasibility", isolated=False, repos=repos)
-          # GitHub-only packages at the exact commits validated (docs/ci-validation.md)
+          # GitHub-only packages at the exact commits validated (docs/validation/ci-validation.md)
           for name, repo, ref in (("OhdsiShinyModules", "OHDSI/OhdsiShinyModules", "adaaafebee"),
                                   ("CohortDiagnostics", "OHDSI/CohortDiagnostics", "fc4ad94e47")):
               r = env.install(name, source="github", repository=repo, ref=ref)
@@ -180,7 +180,7 @@ jobs:
           from omopbridge import Environment
           repos = [os.environ["RSPM"]] if os.environ.get("RSPM") else []
           env = Environment("feasibility", isolated=False, repos=repos)
-          # GitHub-only packages at the exact commits validated (docs/ci-validation.md)
+          # GitHub-only packages at the exact commits validated (docs/validation/ci-validation.md)
           for name, repo, ref in (("OhdsiShinyModules", "OHDSI/OhdsiShinyModules", "adaaafebee"),
                                   ("CohortDiagnostics", "OHDSI/CohortDiagnostics", "fc4ad94e47")):
               r = env.install(name, source="github", repository=repo, ref=ref)
