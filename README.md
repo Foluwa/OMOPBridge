@@ -116,9 +116,9 @@ env.install("pkg", source="repository", repos=["https://my.repo/cran"])
 install_package("osmapiR", source="gitlab", repository="jmaspons/osmapir", lib="/tmp/lib")
 env.install("mypkg", source="git", repository="https://git.example.org/mypkg.git", ref="<commit>")
 
-cc = import_package("CDMConnector", environment=env, version=">= 2.8, < 3")
+cdm_connector = import_package("CDMConnector", environment=env, version=">= 2.8, < 3")
 # or, installing on demand into the environment if no satisfying copy exists:
-# cc = import_package("CDMConnector", environment=env, version="2.8.1", install=True)
+# cdm_connector = import_package("CDMConnector", environment=env, version="2.8.1", install=True)
 ```
 
 - Sources: `cran` (default), `repository` (custom CRAN-like `repos`), `r-universe`,
@@ -899,9 +899,9 @@ server:
 ### Metadata for applications
 
 ```python
-cdm = import_package("CDMConnector")
-meta = cdm.function_metadata("generateConceptCohortSet")   # schema 1.0
-cdm.export_metadata("CDMConnector.json")                   # package + every function
+cdm_connector = import_package("CDMConnector")
+meta = cdm_connector.function_metadata("generateConceptCohortSet")   # schema 1.0
+cdm_connector.export_metadata("CDMConnector.json")                   # package + every function
 
 from omopbridge import validate_arguments, annotate
 validate_arguments(meta, {"cdm": ..., "concept_set": ...})  # names only; no R needed
@@ -967,9 +967,12 @@ the database. Only what you `collect` explicitly comes into Python:
 
 ```python
 from omopbridge import import_package, r
-DBI, duckdb, dplyr, cc = (import_package(p) for p in ("DBI", "duckdb", "dplyr", "CDMConnector"))
+DBI = import_package("DBI")
+duckdb = import_package("duckdb")
+dplyr = import_package("dplyr")
+cdm_connector = import_package("CDMConnector")
 con = DBI.dbConnect(duckdb.duckdb(), dbdir="study.duckdb")
-cdm = cc.cdmFromCon(con, cdmSchema="main", writeSchema="results")
+cdm = cdm_connector.cdmFromCon(con, cdmSchema="main", writeSchema="results")
 q = dplyr.count(dplyr.filter(cdm["person"], r.expr("year_of_birth >= 1950")),
                 r.expr("gender_concept_id"))
 q.is_lazy_table                     # True: nothing has run yet

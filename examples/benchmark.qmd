@@ -87,7 +87,7 @@ from omopbridge import import_package, r
 omock = import_package("omock")
 base = import_package("base")
 dplyr = import_package("dplyr")
-og = import_package("omopgenerics")
+omopgenerics = import_package("omopgenerics")
 bridge_results = {}                # OMOPBridge's R results, by name
 
 def agreement(native_json, name):
@@ -225,22 +225,23 @@ cat(as.character(dbplyr::sql_render(r_query)))
 import os, tempfile
 DBI = import_package("DBI")
 duckdb = import_package("duckdb")
-cc = import_package("CDMConnector")
+cdm_connector = import_package("CDMConnector")
 dbplyr = import_package("dbplyr")
 py_con = DBI.dbConnect(duckdb.duckdb(), dbdir=os.path.join(tempfile.mkdtemp(), "bridge.duckdb"))
 DBI.dbExecute(py_con, "CREATE SCHEMA results")
-cc.copyCdmTo(py_con, py_cdm, schema="main")
-py_db = cc.cdmFromCon(py_con, cdmSchema="main", writeSchema="results", cdmName="GiBleed")
+cdm_connector.copyCdmTo(py_con, py_cdm, schema="main")
+py_db = cdm_connector.cdmFromCon(py_con, cdmSchema="main", writeSchema="results", cdmName="GiBleed")
 py_query = dplyr.count(
     dplyr.mutate(dplyr.filter(py_db["person"], r.expr("year_of_birth >= 1950")),
                  decade=r.expr("floor(year_of_birth / 10) * 10")),
     r.expr("gender_concept_id"), r.expr("decade"), name="n")
 py_lazy = py_query.is_lazy_table
 bridge_results["query"] = dplyr.collect(py_query)
-py_db = cc.generateConceptCohortSet(py_db, conceptSet={"viral_sinusitis": 40481087, "strep_throat": 28060}, name="infections")
+py_db = cdm_connector.generateConceptCohortSet(
+    py_db, conceptSet={"viral_sinusitis": 40481087, "strep_throat": 28060}, name="infections")
 bridge_results["members"] = dplyr.collect(py_db["infections"])
-bridge_results["attrition"] = og.attrition(py_db["infections"])
-bridge_results["settings"] = og.settings(py_db["infections"])
+bridge_results["attrition"] = omopgenerics.attrition(py_db["infections"])
+bridge_results["settings"] = omopgenerics.settings(py_db["infections"])
 py_sql = base.as_character(dbplyr.sql_render(py_query))
 print(py_sql)
 ```
@@ -295,28 +296,29 @@ r_names <- omopgenerics::settings(r_abx$infections)[, c("cohort_definition_id", 
 ### Python (OMOPBridge)
 
 ```{python}
-cg = import_package("CodelistGenerator")
-coh = import_package("CohortConstructor")
-pp = import_package("PatientProfiles")
+codelist_generator = import_package("CodelistGenerator")
+cohort_constructor = import_package("CohortConstructor")
+patient_profiles = import_package("PatientProfiles")
 add_to_cdm = r.eval("function(cdm, name, table) { cdm[[name]] <- table; cdm }", convert="preserve")
 
-def antibiotic_study(og_codes, coh, pp, dplyr, omock, r, add_to_cdm):
+def antibiotic_study(codelist_generator, cohort_constructor, patient_profiles, dplyr, omock, r, add_to_cdm):
     cdm = omock.mockCdmFromDataset(datasetName="GiBleed", source="duckdb")
-    codes = og_codes.getDrugIngredientCodes(cdm, name=["amoxicillin", "penicillin V", "doxycycline"],
-                                            nameStyle="{concept_name}")
-    cdm = add_to_cdm(cdm, "infections", coh.conceptCohort(
+    codes = codelist_generator.getDrugIngredientCodes(cdm, name=["amoxicillin", "penicillin V", "doxycycline"],
+                                                      nameStyle="{concept_name}")
+    cdm = add_to_cdm(cdm, "infections", cohort_constructor.conceptCohort(
         cdm, conceptSet={"viral_sinusitis": 40481087, "bacterial_sinusitis": 4294548,
                          "strep_throat": 28060, "ear_infection": 372328},
         name="infections", exit="event_start_date"))
-    cdm = add_to_cdm(cdm, "antibiotics", coh.conceptCohort(
+    cdm = add_to_cdm(cdm, "antibiotics", cohort_constructor.conceptCohort(
         cdm, conceptSet=codes, name="antibiotics", exit="event_start_date"))
-    flagged = pp.addCohortIntersectFlag(cdm["infections"], targetCohortTable="antibiotics",
-                                        window=[[0.0, 14.0]], nameStyle="{cohort_name}")
+    flagged = patient_profiles.addCohortIntersectFlag(cdm["infections"], targetCohortTable="antibiotics",
+                                                      window=[[0.0, 14.0]], nameStyle="{cohort_name}")
     drugs = {d: r.expr(f"sum({d}, na.rm = TRUE)") for d in ("amoxicillin", "doxycycline", "penicillin_v")}
     grouped = dplyr.group_by(flagged, r.expr("cohort_definition_id"))
     return dplyr.collect(dplyr.summarise(grouped, episodes=r.expr("dplyr::n()"), **drugs))
 
-bridge_results["antibiotics"] = antibiotic_study(cg, coh, pp, dplyr, omock, r, add_to_cdm)
+bridge_results["antibiotics"] = antibiotic_study(
+    codelist_generator, cohort_constructor, patient_profiles, dplyr, omock, r, add_to_cdm)
 ```
 :::
 
@@ -337,13 +339,14 @@ r_treated |> left_join(r_names, by = "cohort_definition_id") |>
 from omopbridge import RSession
 
 session = RSession()
-s_codes = session.import_package("CodelistGenerator")
-s_cohorts = session.import_package("CohortConstructor")
-s_profiles = session.import_package("PatientProfiles")
-s_dplyr = session.import_package("dplyr")
-s_omock = session.import_package("omock")
+session_codelist_generator = session.import_package("CodelistGenerator")
+session_cohort_constructor = session.import_package("CohortConstructor")
+session_patient_profiles = session.import_package("PatientProfiles")
+session_dplyr = session.import_package("dplyr")
+session_omock = session.import_package("omock")
 session_treated = antibiotic_study(
-    s_codes, s_cohorts, s_profiles, s_dplyr, s_omock, session.r,
+    session_codelist_generator, session_cohort_constructor, session_patient_profiles,
+    session_dplyr, session_omock, session.r,
     session.r.eval("function(cdm, name, table) { cdm[[name]] <- table; cdm }", convert="preserve")).to_pandas()
 embedded = bridge_results["antibiotics"].to_pandas()
 def by_cohort(df):

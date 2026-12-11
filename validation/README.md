@@ -92,12 +92,16 @@ omb_write()
 from validation.bridge import Recorder
 from omopbridge import import_package
 rec = Recorder.from_argv(); p = rec.params
-DBI, duckdb, cc, omock, pp, dplyr = (import_package(n) for n in
-    ("DBI", "duckdb", "CDMConnector", "omock", "PatientProfiles", "dplyr"))
+DBI = import_package("DBI")
+duckdb = import_package("duckdb")
+cdm_connector = import_package("CDMConnector")
+omock = import_package("omock")
+patient_profiles = import_package("PatientProfiles")
+dplyr = import_package("dplyr")
 con = DBI.dbConnect(duckdb.duckdb())
-cdm = cc.copyCdmTo(con, omock.mockCdmFromDataset("GiBleed"), schema="main")
-x = pp.addDemographics(cdm["observation_period"], indexDate="observation_period_start_date",
-                       ageGroup=[list(map(float, g)) for g in p["age_group"]])
+cdm = cdm_connector.copyCdmTo(con, omock.mockCdmFromDataset("GiBleed"), schema="main")
+x = patient_profiles.addDemographics(cdm["observation_period"], indexDate="observation_period_start_date",
+                                     ageGroup=[list(map(float, g)) for g in p["age_group"]])
 rec.record("demographics", dplyr.collect(x))
 rec.write()
 ```
