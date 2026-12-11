@@ -149,8 +149,8 @@ abstract base class shared with `RObject`.
   being evaluated; otherwise the signal is only recorded. The flag is cleared at every
   request boundary.
   - Raising `KeyboardInterrupt` instead proved unreliable. It can land in rpy2's callback
-    wrapper and be lost, so CPU-bound R loops could not be interrupted. This also affects
-    embedded mode, where it is not changed.
+    wrapper and be lost, so CPU-bound R loops could not be interrupted. Embedded mode was also
+    affected; it was corrected separately, after Phase 10 (`runtime._Interruptible`).
 - **Fault injection** is reachable only through private module attributes that the tests
   set. It is never read from the environment.
 - **Validation:** `tests/test_rsession.py`; `validation.runner --rsession` and

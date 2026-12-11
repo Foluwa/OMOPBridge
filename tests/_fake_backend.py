@@ -114,5 +114,8 @@ class FakeBackend:
     def set_interrupt_pending(self, pending):
         return False
 
+    def interrupt_pending(self):
+        return False
+
     def native(self, handle):
         return handle

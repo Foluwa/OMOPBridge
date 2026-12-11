@@ -156,3 +156,86 @@ def test_probe_and_its_child_processes_are_cleaned_up(env_path, tmp_path, case):
     else:
         os.kill(pid, signal.SIGKILL)
         pytest.fail(f"child process {pid} survived the {case} cleanup")
+
+
+# -- the probe's pipes are closed however it ends ------------------------------------------------
+_RESULT = "import sys, time, os, signal\nprint('OMB_PROBE result {\"ok\": %s}', flush=True)\n"
+PROBE_ENDINGS = {
+    "success": (_RESULT % "true", "ok"),
+    "failure": (_RESULT % "false", "error"),
+    "startup_failure": ("raise RuntimeError('could not start')", "error"),
+    "crash": ("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)", "crashed"),
+    "timeout": ("import time; time.sleep(60)", "timeout"),
+    "shutdown_hang": (_RESULT % "true" + "time.sleep(60)", "shutdown_hang"),
+}
+
+
+@pytest.fixture
+def probe(monkeypatch):
+    """_probe_package running a stand-in child script; records the processes it starts."""
+    from omopbridge import environment
+    started = []
+    real = subprocess.Popen
+
+    def popen(*args, **kw):
+        started.append(real(*args, **kw))
+        return started[-1]
+
+    def run_probe(script, **kw):
+        monkeypatch.setattr(environment, "_PROBE_CHILD", script)
+        monkeypatch.setattr(environment.subprocess, "Popen", popen)
+        return environment._probe_package("pkg", timeout=1.5, shutdown_timeout=0.5, **kw)
+    return run_probe, started
+
+
+@pytest.mark.parametrize("ending", sorted(PROBE_ENDINGS))
+def test_probe_pipes_are_closed_however_the_probe_ends(probe, ending):
+    import gc
+    import warnings
+    run_probe, started = probe
+    script, outcome = PROBE_ENDINGS[ending]
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert run_probe(script)["outcome"] == outcome
+        proc, = started
+        closed = (proc.stdout.closed, proc.stderr.closed)
+        started.clear()
+        del proc
+        gc.collect()
+    assert closed == (True, True)
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
+def test_an_unexpected_error_ends_the_probe_and_closes_its_pipes(probe, monkeypatch, error):
+    import threading
+    run_probe, started = probe
+
+    class Interrupted(threading.Event):
+        def wait(self, timeout=None):
+            raise error("unexpected")
+
+    real_event, made = threading.Event, []
+
+    def event():                                  # only the probe's own event (the first one made)
+        made.append(1)
+        return Interrupted() if len(made) == 1 else real_event()
+    monkeypatch.setattr(threading, "Event", event)
+    with pytest.raises(error):
+        run_probe("import time; time.sleep(60)")
+    proc, = started
+    assert proc.poll() is not None and proc.stdout.closed and proc.stderr.closed
+
+
+def test_a_reader_that_cannot_start_leaves_no_open_pipe(probe, monkeypatch):
+    import threading
+    run_probe, started = probe
+
+    def no_start(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(threading.Thread, "start", no_start)
+    with pytest.raises(RuntimeError, match="new thread"):
+        run_probe("import time; time.sleep(60)")
+    proc, = started
+    assert proc.poll() is not None and proc.stdout.closed and proc.stderr.closed

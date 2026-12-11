@@ -189,7 +189,10 @@ class RBackend(Protocol):
     # -- interrupts ----------------------------------------------------------------------------
     def set_interrupt_pending(self, pending: bool) -> bool:
         """Set or clear R's own "user interrupt pending" flag, which R honours at its next
-        interrupt check. Used by RSession children only. Returns False if unsupported."""
+        interrupt check. Returns False if unsupported."""
+
+    def interrupt_pending(self) -> bool:
+        """Whether that flag is set, i.e. R has not yet acted on the interrupt."""
 
     # -- escape hatch --------------------------------------------------------------------------
     def native(self, handle: Handle) -> Any:

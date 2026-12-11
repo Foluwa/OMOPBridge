@@ -244,23 +244,33 @@ def _probe_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, r_home
                 err_lines.append(line)
                 del err_lines[:-200]
 
-        readers = [threading.Thread(target=f, daemon=True) for f in (read_out, read_err)]
-        for t in readers:
-            t.start()
-        deadline = started + timeout
-        while not got_result.is_set() and proc.poll() is None and time.monotonic() < deadline:
-            got_result.wait(0.05)
+        def drain(read: Any, stream: Any) -> None:
+            with stream:             # closed by its only reader: closing it elsewhere could block
+                read()
+
+        readers = [(threading.Thread(target=drain, args=(read, stream), daemon=True), stream)
+                   for read, stream in ((read_out, proc.stdout), (read_err, proc.stderr))]
         outcome = None
-        if got_result.is_set():
-            try:
-                proc.wait(timeout=shutdown_timeout)
-            except subprocess.TimeoutExpired:
-                outcome = "shutdown_hang"
-        elif proc.poll() is None:
-            outcome = "timeout"
-        _kill_process_tree(proc)
-        for t in readers:
-            t.join(timeout=5)
+        try:
+            for t, _ in readers:
+                t.start()
+            deadline = started + timeout
+            while not got_result.is_set() and proc.poll() is None and time.monotonic() < deadline:
+                got_result.wait(0.05)
+            if got_result.is_set():
+                try:
+                    proc.wait(timeout=shutdown_timeout)
+                except subprocess.TimeoutExpired:
+                    outcome = "shutdown_hang"
+            elif proc.poll() is None:
+                outcome = "timeout"
+        finally:                     # also on an unexpected error or Ctrl-C
+            _kill_process_tree(proc)
+            for t, stream in readers:
+                if t.ident is None:  # never started, so nothing else will close it
+                    stream.close()
+                else:
+                    t.join(timeout=5)
         reports = []
         for f in sorted(Path(tmp).glob("hs_err_pid*.log")):
             head = [l.strip() for l in f.read_text(errors="replace").splitlines()[:12] if l.startswith("#")]

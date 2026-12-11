@@ -8,6 +8,9 @@ contract and its rules on handles, lifetime, buffers, threads and errors.
 from __future__ import annotations
 
 import os
+import signal
+import threading
+from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from .backend import BackendRError, BackendUnavailableError
@@ -27,6 +30,19 @@ def _exact_format(a: Any, dtype: Any) -> Any:
     ``ascontiguousarray(..., dtype=float64)`` can return them unchanged; rpy2 checks the
     format code. Same itemsize, so the view reinterprets nothing."""
     return a if a.dtype.char == dtype().dtype.char else a.view(dtype)
+
+
+@contextmanager
+def _keep_sigint_handler() -> Iterator[None]:
+    """rpy2 resets Python's SIGINT handler to the default while it starts R; put back the
+    one the user had (only the main thread may, and only it can have been changed)."""
+    main = threading.current_thread() is threading.main_thread()
+    before = signal.getsignal(signal.SIGINT) if main else None
+    try:
+        yield
+    finally:
+        if before is not None:                 # None: not main thread, or not a Python handler
+            signal.signal(signal.SIGINT, before)
 
 
 class Rpy2Backend:
@@ -57,7 +73,8 @@ class Rpy2Backend:
                 # rpy2's documented start-up option; importing rpy2.robjects would otherwise
                 # start R as interactive (rpy2's default). An R started earlier by someone else
                 # keeps its own mode: R cannot switch it while running.
-                ri.initr(interactive=bool(interactive))
+                with _keep_sigint_handler():
+                    ri.initr(interactive=bool(interactive))
             import rpy2.robjects as ro
             from rpy2.robjects import conversion, default_converter
             import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)
@@ -224,6 +241,13 @@ class Rpy2Backend:
         except Exception:
             return False
         return True
+
+    def interrupt_pending(self) -> bool:
+        from rpy2.rinterface_lib import openrlib
+        try:
+            return bool(openrlib.rlib.R_interrupts_pending)
+        except Exception:
+            return False
 
     def set_console(self, out: Optional[Callable[[str], None]], err: Optional[Callable[[str], None]]) -> None:
         from rpy2.rinterface_lib import callbacks

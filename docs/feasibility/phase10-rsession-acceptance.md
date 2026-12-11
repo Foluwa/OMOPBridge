@@ -1,8 +1,8 @@
 # Phase 10 CP2: RSession acceptance
 
 Date: 2026-12-10. Design: ADR 0014. Feasibility: `phase10-rsession-feasibility.md` (CP1,
-accepted). **Status: local macOS validation complete;
-Linux validation (`rsession.yml`) pending. Phase 10 closes after Linux.**
+accepted). **Status: accepted. macOS and
+Linux validation complete for commit `c819963`. Phase 10 is closed.**
 
 Throughout, *established* means observed in the runs below, and *expected* means designed
 but not observed.
@@ -126,15 +126,33 @@ These benchmarks run database-native, and only results are converted.
 - **Full suite, Python 3.9** (regression of the embedded API): 572 passed, 12 skipped,
   **1 failed**. The failure, `test_peak_memory_excludes_the_parent_and_includes_short_lived_peaks`,
   measures resident memory and does not involve RSession. It passed 5 of 5 times when run
-  again, as did its whole file (14 tests). The probable cause is memory pressure: other work
-  was running, and 17 of 18 GB of swap was in use afterwards.
+  again, as did its whole file (14 tests). The cause is not established. The reruns are
+  recorded separately and do not replace the original result.
 - **Benchmarks (embedded):** 11 run, no failures.
 - **Notebooks 01–12:** all ran without errors.
 
-## Linux validation
-Pending: `rsession.yml`. Startup, conversion, crash isolation, stop, timeout, watchdog,
-process groups, concurrent sessions, DuckDB and PostgreSQL, Java-based OHDSI analysis in a
-session vs native R, notebook 12.
+## Linux validation (run 48665268609, commit `c819963`)
+Ubuntu 24.04 x86_64, R 4.6.2, Python 3.12.16, rpy2 3.6.9, NumPy 2.5.5, pandas 3.1.2, Temurin
+JDK 21.0.13.1, PostgreSQL 17 service container. This validates `c819963` only, not later changes.
+
+| Stage | Result |
+|---|---|
+| Full suite (embedded regression and RSession) | 571 passed, 14 skipped, **0 failed** |
+| of which `tests/test_rsession.py`, with PostgreSQL | 61 passed |
+| Java: FeatureExtraction on GiBleed in a session, vs native R | agrees: 4,844 rows, 1,844 subjects, 54 covariates, same checksum (relative tolerance 1e-12) |
+| Java: SqlRender translation and a DatabaseConnector query, vs native R | identical |
+| Benchmarks in sessions, vs native R | cohort_constructor 17 exact, incidence_prevalence 19, cohort_characteristics 18, patient_profiles 11; none equivalent, failed or not validated |
+| RSession notebook (15), fresh kernel | 8 code cells, no errors |
+
+In the Java runs the parent never started R, and each session stopped cleanly. The suite covers
+startup, conversion, crash isolation, stop, timeout, the watchdog, process groups, concurrent
+sessions, DuckDB and PostgreSQL.
+
+**Not covered by this run:**
+- JDBC drivers: DatabaseConnector reaches DuckDB through DBI, so Java here means SqlRender;
+- CohortDiagnostics (not installed: 2 tests skipped), network tests (9), one test needing a
+  further feasibility package, and the 2 cases declared not validated;
+- other Linux distributions, architectures and Python versions.
 
 ## Crash, timeout, cancellation, parent death (established, macOS)
 - **Startup failures** (crash, hang, a warning raised as an error), an environment
@@ -169,7 +187,7 @@ session vs native R, notebook 12.
 - *Interrupt kernel* keeps the session (test).
 
 ## Remaining limitations
-- POSIX only. Linux results are pending.
+- POSIX only. Linux is validated on Ubuntu 24.04 x86_64 only.
 - **Ctrl-C** cannot stop native code that never checks for interrupts; then the session
   is ended. Partial effects are never rolled back.
 - **Long Python-side conversions** in the child can outlast the 2 s grace period, which
@@ -178,10 +196,9 @@ session vs native R, notebook 12.
   Memory and CPU are shared, and no limits are set.
 - **Executor shutdown** waits for running calls.
 - **Parent-death cleanup** is best effort.
-- **Embedded Ctrl-C** during CPU-bound loops (the rpy2 race) is unchanged; it needs a
-  decision.
-- **`r.eval` errors** stay unstructured (`docs/audits/r-eval-condition-capture.md`); this is
-  pre-existing.
+- **At `c819963`, before later corrections:** embedded Ctrl-C does not stop CPU-bound R loops,
+  and `r.eval` errors are unstructured (`docs/audits/r-eval-condition-capture.md`). Both were
+  corrected afterwards, outside Phase 10, and are not covered by the Linux run above.
 - **Performance:** CP1 figures are indicative only.
 
 ## Independent review (before the first push)
@@ -199,4 +216,4 @@ ones have regression tests:
 ## Commits and CI
 - CP0 and CP1: `bee3242`.
 - CP2: the commits following `bee3242`.
-- CI: pending.
+- CI: run 48665268609 on `c819963`, all stages passed.

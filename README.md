@@ -6,10 +6,10 @@ ordinary Python values, and keep R objects (models, S3/S4 classes, formulas) as 
 handles that other R functions accept. The core has no OMOP dependency. OMOP support
 is a later specialisation built on the same loader.
 
-Status: plan phases 0–4 (universal loader, conversion and objects; package sources,
-versions, isolated libraries and R selection; machine-readable metadata,
-compatibility reports, provenance and lockfile restore). See [docs/decisions](docs/decisions)
-for the architecture decisions.
+Status: plan phases 0–10 are complete: the universal loader, conversion, package sources and
+environments, metadata and lockfiles, OMOP validation against native R, output files, Shiny
+applications, and independent R sessions (`RSession`). There is no stable release yet. See
+[docs/decisions](docs/decisions) for the architecture decisions.
 
 ## Prerequisites and install
 
@@ -358,6 +358,41 @@ OMOPBridge preserves original R semantics and provides actionable diagnostics wh
 Study-level checkpointing, retries, notifications, execution timeouts and recovery belong to
 the calling application (for OMOPBridge's own roadmap, OMOPComposer).
 
+### Interrupting R (Ctrl-C and *Interrupt kernel*)
+Ctrl-C during an R call, or a notebook's *Interrupt kernel*, stops R and raises
+`KeyboardInterrupt`. Your Python session, loaded packages and R objects stay, and you can carry
+on.
+
+**The interrupted work is not rolled back.** Changed R objects and options, files and database
+writes can remain, perhaps half done. Check them, and roll back any open database transaction,
+before continuing.
+
+| | Embedded R (the default) | `RSession` |
+|---|---|---|
+| **Ctrl-C** | R stops; Python and R continue | R stops and the session is kept, if R responds within about 2 seconds; otherwise the session ends |
+| **R code that cannot be interrupted** | Ctrl-C takes effect when the R call finishes | the session ends, and Python continues |
+| **`stop()`** | – | ends the session, even during a call |
+| **`call_timeout`** | – | ends the session when a call takes too long |
+
+`KeyboardInterrupt` cancels one call. `stop()` and `call_timeout` always end the whole session,
+and its objects are lost.
+
+**Limits for embedded R:**
+- **R must check for interrupts.** R loops and `Sys.sleep` do. Some compiled code does not, and
+  cannot be stopped early. Use an `RSession` for long calls like that.
+- **Only calls from the main thread are interrupted.** R running in another thread carries on.
+- **Do not press Ctrl-C while R sleeps or waits in another thread.** R itself handles the signal
+  on the wrong thread, and Python can **crash or lock up**, losing everything. Taking turns safely
+  (which OMOPBridge ensures) is not the same as being safe to interrupt. Python warns once when R
+  first runs outside the main thread; run background R work in an `RSession` instead.
+- **Custom signal handlers are respected.** If your program sets its own SIGINT handler,
+  OMOPBridge leaves it alone, so Ctrl-C may not stop a busy R call. This includes notebook cells
+  that use `await`: for long R work in those, use an `RSession`. Ordinary notebook cells work.
+- R code can catch the interrupt itself (`tryCatch(interrupt = ...)`); the call then returns
+  normally.
+
+Tested in scripts and Jupyter (ipykernel 6 and 7) on macOS.
+
 ### Selecting R and handling version conflicts
 
 ```python
@@ -448,7 +483,7 @@ session-owned objects with the public operations of `RObject`, `Package` and
   `cleanup_ok`). A `SIGKILL` is reported as such, without guessing who sent it.
 - A session is never restarted automatically: create a new one.
 
-**Ctrl-C and *Interrupt kernel*.**
+**Ctrl-C and *Interrupt kernel*** (compared with embedded R in *Interrupting R*, above).
 - During a call in the main thread, Ctrl-C interrupts R.
 - If R stops within about two seconds and the session's reply arrives intact, the session
   **and its objects are kept**. Otherwise, for example when R code ignores interrupts or
@@ -521,8 +556,8 @@ Executors and sessions are separate things:
 - Sessions share the host's memory and CPU. Memory exhaustion in one can affect others.
   OMOPBridge sets no memory or CPU limits.
 - Each session has its own R, so memory use grows with the number of sessions.
-- Tested on macOS arm64 (Linux: see the Phase 10 acceptance report). POSIX only: Windows is
-  not supported.
+- Tested on macOS arm64 (Python 3.9 and 3.12) and Ubuntu 24.04 x86_64 (Python 3.12). POSIX
+  only: Windows is not supported.
 - Design and evidence: ADR 0014 and
   [docs/feasibility/phase10-rsession-feasibility.md](docs/feasibility/phase10-rsession-feasibility.md).
 
@@ -590,7 +625,9 @@ script, so it provides no wrapper for one.
 - `fn.invoke(args, kwargs, convert="preserve" | "native" | "numpy" | "pandas")` sets
   execution options without colliding with R argument names.
 - R errors raise `RExecutionError` and keep the original message, call and condition
-  classes. R warnings become Python `RWarning`s.
+  classes. R warnings become Python `RWarning`s,
+  from package calls and `r.eval` alike, when the call ends. R's own `options(warn = )` still decides:
+  `-1` hides them and `2` makes them errors. Warnings while a package loads do not follow it yet.
 
 ### Conversion
 Python → R: `None`→`NULL`, scalars→length-one vectors, homogeneous lists→typed vectors,

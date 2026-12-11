@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import signal
 import threading
 import warnings
 from contextlib import contextmanager
@@ -82,11 +83,21 @@ local({
       as.name(".fn")
     }
     cl <- as.call(c(list(head), args))
+    h$capture(eval(cl, env))
+  }
+
+  # Evaluate user code once: its value or error, and its warnings, as one record. Warnings
+  # R would report are collected for Python. Where options() hide them (warn < 0), make them
+  # errors (warn >= 2) or replace them (warning.expression), R's own handling goes ahead.
+  h$capture <- function(expr) {
     warns <- character(); wclasses <- character()
     out <- withCallingHandlers(
-      tryCatch(list(ok = TRUE, value = eval(cl, env)),
-               error = function(e) h$error_record(e)),
+      tryCatch(list(ok = TRUE, value = expr),
+               error = function(e) h$error_record(e),
+               interrupt = function(e) h$interrupt_record()),
       warning = function(w) {
+        level <- getOption("warn")
+        if (isTRUE(level < 0) || isTRUE(level >= 2) || !is.null(getOption("warning.expression"))) return()
         warns <<- c(warns, conditionMessage(w))
         wclasses <<- c(wclasses, paste(class(w), collapse = ","))
         invokeRestart("muffleWarning")
@@ -94,6 +105,10 @@ local({
     out$warnings <- warns
     out$warning_classes <- wclasses
     out
+  }
+
+  h$interrupt_record <- function() {
+    list(ok = FALSE, interrupted = TRUE, message = "", call = "", classes = "interrupt")
   }
 
   h$error_record <- function(e) {
@@ -423,7 +438,12 @@ local({
     if (length(e) != 1L) stop("r.expr() expects exactly one R expression")
     e[[1L]]
   }
-  h$eval_text <- function(text) eval(parse(text = text, keep.source = FALSE), globalenv())
+  h$eval_text <- function(text) {
+    out <- h$capture(eval(parse(text = text, keep.source = FALSE), globalenv()))
+    # a call that is only this helper's own code says nothing about the user's
+    if (!out$ok && grepl("^(eval\\()?parse\\(text = text, keep.source = FALSE\\)", out$call)) out$call <- ""
+    out
+  }
   h$formula <- function(text) stats::as.formula(text, env = globalenv())
   h$package_status <- function(name, lib_loc) {
     libs <- if (is.null(lib_loc)) .libPaths() else lib_loc
@@ -451,6 +471,72 @@ local({
   h
 })
 """
+
+
+_INTERRUPTED = "the R call was interrupted; its effects so far were not rolled back"
+
+
+_background_warned = False
+
+
+def _warn_if_background_thread() -> None:
+    """Warn, once per process, before R runs outside the main thread. Called holding the R
+    lock, which keeps concurrent callers from warning twice. The warning counts as given only
+    once it returns, so a filter that turns it into an error keeps doing so."""
+    global _background_warned
+    if _background_warned or threading.current_thread() is threading.main_thread():
+        return
+    warnings.warn(
+        "Embedded R is executing outside the main thread. Interrupting this operation may crash or "
+        "deadlock Python. Use RSession for background or concurrent analytical workloads.",
+        RuntimeWarning, stacklevel=_caller_stacklevel())
+    _background_warned = True
+
+
+class _Interruptible:
+    """While R runs in the main thread, make Ctrl-C interrupt R.
+
+    Python's default handler raises KeyboardInterrupt, which during R code lands inside rpy2's
+    callback and is lost. So, for one R call, Ctrl-C sets R's own interrupt flag instead, and R
+    stops at its next interrupt check. Only Python's default handler is replaced, and it is
+    put back when the call ends; any other handler, and calls from other threads, are left
+    alone. R's flag never outlives the call, so it cannot stop a later one."""
+
+    def __init__(self, backend: Any) -> None:
+        self.backend, self.count, self.unnoticed, self._active = backend, 0, False, False
+
+    def _handler(self, signum: int, frame: Any) -> None:
+        if not self._active or not self.backend.set_interrupt_pending(True):
+            signal.default_int_handler(signum, frame)      # raises KeyboardInterrupt
+        self.count += 1
+
+    def __enter__(self) -> "_Interruptible":
+        if threading.current_thread() is threading.main_thread() and \
+                signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            self._installed, self._active = self._handler, True
+            try:
+                signal.signal(signal.SIGINT, self._installed)
+            except ValueError:                 # Python allows no handlers here: call R as before
+                self._active = False
+            except BaseException:
+                self._active = False
+                self._restore()
+                raise
+        return self
+
+    def _restore(self) -> None:
+        if signal.getsignal(signal.SIGINT) is self._installed:   # else R code chose another
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def __exit__(self, *exc: Any) -> None:
+        if not self._active:
+            return
+        try:
+            self._restore()                    # first, so that no later Ctrl-C can be missed
+            self.unnoticed = bool(self.count) and self.backend.interrupt_pending()
+        finally:
+            self._active = False               # were it still installed, the handler just raises
+            self.backend.set_interrupt_pending(False)
 
 
 class Runtime:
@@ -675,7 +761,7 @@ class Runtime:
         """Run an internal helper, translating R errors to RExecutionError."""
         with self.session():
             try:
-                return self.backend.call(self.helper(name), args)   # language args quoted
+                return self._call_backend(self.helper(name), args)   # language args quoted
             except BackendRError as exc:
                 message = str(exc).strip()
                 raise RExecutionError(message + self._input_hint(message), r_message=message) from None
@@ -699,29 +785,61 @@ class Runtime:
         be = self.backend
         label = f"{package}::{name}" if package else name
         with self.session():
-            res = be.call(self.helper("call"), (
+            res = self._call_backend(self.helper("call"), (
                 be.null() if package is None else be.vector("character", [package], has_na=False),
                 be.vector("character", [name], has_na=False),
                 be.null() if fun is None else fun,
                 be.vector("character", list(arg_names), has_na=False),
                 be.vector("list", list(arg_values)),
                 be.vector("character", list(arg_kinds), has_na=False)), quote=False)
-            fields = record(be, res)
-            if "warnings" in fields:
-                _reissue_warnings(label, be.values(fields["warnings"]),
-                                  be.values(fields["warning_classes"]) if "warning_classes" in fields else ())
-            if not bool(be.values(fields["ok"])[0]):
-                message = str(be.values(fields["message"])[0])
-                r_call = str(be.values(fields["call"])[0])
-                where = f" in {r_call}" if r_call else ""
-                cause = None
-                if "parent_message" in fields:
-                    cause = {"message": str(be.values(fields["parent_message"])[0]),
-                             "classes": [str(c) for c in be.values(fields["parent_classes"])]}
-                raise RExecutionError(f"R error{where}: {message}{self._input_hint(message)}", r_message=message, r_call=r_call,
-                                      r_classes=[str(c) for c in be.values(fields["classes"])],
-                                      function=label, r_cause=cause)
-            return fields.get("value", be.null())
+            return self._outcome(record(be, res), label, label)
+
+    def _eval_text(self, text: str) -> Any:
+        """Evaluate R source in the global environment, reporting like :meth:`call`."""
+        with self.session():
+            return self._outcome(record(self.backend, self.run("eval_text", self.strs([text]))), "r.eval")
+
+    def _outcome(self, fields: Dict[str, Any], label: str, function: Optional[str] = None) -> Any:
+        """The value in a captured record, after re-issuing its warnings; or its error."""
+        be = self.backend
+        if "interrupted" in fields:                # R's own interrupt condition, never an error
+            raise KeyboardInterrupt(_INTERRUPTED)
+        if "warnings" in fields:
+            _reissue_warnings(label, be.values(fields["warnings"]),
+                              be.values(fields["warning_classes"]) if "warning_classes" in fields else ())
+        self._raise_r_error(fields, function)
+        return fields.get("value", be.null())
+
+    def _call_backend(self, fn: Any, args: Sequence[Any], quote: bool = True) -> Any:
+        """Call R so that Ctrl-C in the main thread interrupts it (see _Interruptible)."""
+        _warn_if_background_thread()
+        guard = _Interruptible(self.backend)
+        try:
+            with guard:
+                result = self.backend.call(fn, args, quote=quote)
+        except BackendRError:
+            if guard.count:                        # R stopped outside a helper's own tryCatch
+                raise KeyboardInterrupt(_INTERRUPTED) from None
+            raise
+        if guard.unnoticed:                        # R finished first: deliver it now, not later
+            raise KeyboardInterrupt(_INTERRUPTED)
+        return result
+
+    def _raise_r_error(self, fields: Dict[str, Any], label: Optional[str] = None) -> None:
+        """Raise the RExecutionError described by a helper's result record, if it failed."""
+        be = self.backend
+        if bool(be.values(fields["ok"])[0]):
+            return
+        message = str(be.values(fields["message"])[0])
+        r_call = str(be.values(fields["call"])[0])
+        where = f" in {r_call}" if r_call else ""
+        cause = None
+        if "parent_message" in fields:
+            cause = {"message": str(be.values(fields["parent_message"])[0]),
+                     "classes": [str(c) for c in be.values(fields["parent_classes"])]}
+        raise RExecutionError(f"R error{where}: {message}{self._input_hint(message)}", r_message=message,
+                              r_call=r_call, r_classes=[str(c) for c in be.values(fields["classes"])],
+                              function=label, r_cause=cause)
 
     def check_owned(self, obj: Any) -> Any:
         if obj._runtime is not self:
@@ -1352,7 +1470,7 @@ class R:
         from .package import _convert_result
         rt = configure()
         with rt.session():   # conversion reads R memory: keep it under the lock
-            return _convert_result(rt.run("eval_text", rt.strs([text])), rt, convert)
+            return _convert_result(rt._eval_text(text), rt, convert)
 
 
 r = R()
