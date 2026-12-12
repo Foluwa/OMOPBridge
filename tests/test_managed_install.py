@@ -123,3 +123,31 @@ def test_install_then_import_in_a_fresh_process(tmp_path):
     record = json.loads(next((tmp_path / "home" / "library").glob("R-*/.omopbridge-provenance.json")).read_text()) \
         if list((tmp_path / "home" / "library").glob("R-*/.omopbridge-provenance.json")) else {}
     assert "fortunes" in json.dumps(record) or record == {}
+
+
+def test_tools_in_the_managed_library_are_visible_to_installs_and_lockfiles(tmp_path, monkeypatch):
+    """renv or remotes installed with install_package (into the managed library) must be found by the
+    separate R processes that install packages and write lockfiles."""
+    monkeypatch.setenv("OMOPBRIDGE_HOME", str(tmp_path / "home"))
+    inst = E.r_installation(E.default_r_home())
+    lib = E._managed_library(inst)
+    lib.mkdir(parents=True)
+    script = tmp_path / "paths.R"                    # built like the installer and lockfile scripts
+    script.write_text(E._KV_R + "cat(.libPaths(), sep = '\\n')\n")
+    out = E.run_rscript(inst.home, [str(script)])
+    paths = out.stdout.split()
+    assert os.path.realpath(paths[-1]) == os.path.realpath(lib), out.stdout + out.stderr
+
+
+def test_shiny_apps_see_the_managed_library_unless_isolated(tmp_path, monkeypatch):
+    from omopbridge import applications as A
+    monkeypatch.setenv("OMOPBRIDGE_HOME", str(tmp_path / "home"))
+    inst = E.r_installation(E.default_r_home())
+    lib = E._managed_library(inst)
+    lib.mkdir(parents=True)
+    for isolated, expected in (("0", True), ("1", False)):
+        code = A._LAUNCH_R.split(".omb_host")[0] + "cat(.libPaths(), sep = '\\n')"
+        env = {"OMB_HOME": str(tmp_path / "home"), "OMB_SHINY_LIBS": "", "OMB_SHINY_ISOLATED": isolated}
+        out = E.run_rscript(inst.home, [], code=code, env=env)
+        found = any(os.path.realpath(p) == os.path.realpath(lib) for p in out.stdout.split())
+        assert found is expected, (isolated, out.stdout, out.stderr)

@@ -47,6 +47,13 @@ local({
   if (nzchar(libs)) .libPaths(c(strsplit(libs, .Platform$path.sep, fixed = TRUE)[[1]],
                                  if (Sys.getenv("OMB_SHINY_ISOLATED") == "1") character() else .libPaths()))
 })
+# packages installed without an Environment (ADR 0015), unless the app's Environment is isolated
+local({
+  home <- Sys.getenv("OMB_HOME")
+  lib <- file.path(home, "library", sprintf("R-%s.%s-%s", R.version$major,
+                                             sub("[.].*$", "", R.version$minor), R.version$arch))
+  if (nzchar(home) && dir.exists(lib) && Sys.getenv("OMB_SHINY_ISOLATED") != "1") .libPaths(c(.libPaths(), lib))
+})
 .omb_host <- Sys.getenv("OMB_SHINY_HOST")
 .omb_port <- as.integer(Sys.getenv("OMB_SHINY_PORT"))
 options(shiny.host = .omb_host, shiny.port = .omb_port, shiny.launch.browser = FALSE)
@@ -319,7 +326,9 @@ class ShinyApp:
         child = _subprocess_env(self.r_home)
         child.update(self.extra_env)
         env = self.environment
-        child.update(OMB_SHINY_LIBS=str(env.library) if env is not None else "",
+        from .environment import _omopbridge_home
+        child.update(OMB_HOME=str(_omopbridge_home()),
+                     OMB_SHINY_LIBS=str(env.library) if env is not None else "",
                      OMB_SHINY_ISOLATED="1" if (env is not None and env.isolated) else "0",
                      OMB_SHINY_HOST=self.host, OMB_SHINY_PORT=str(self.port),
                      OMB_SHINY_KIND=self.kind, OMB_SHINY_SOURCE=self.source)

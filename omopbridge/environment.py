@@ -326,6 +326,14 @@ def _probe_package(name: str, *, lib_loc: Optional[Sequence[str]] = None, r_home
 
 
 _KV_R = r"""
+# R packages installed without an Environment (the managed library, ADR 0015) are visible here
+# too, last, so tools installed there (renv, remotes, pak) work for installation and lockfiles
+local({
+  home <- Sys.getenv("OMB_HOME")
+  lib <- file.path(home, "library", sprintf("R-%s.%s-%s", R.version$major,
+                                             sub("[.].*$", "", R.version$minor), R.version$arch))
+  if (nzchar(home) && dir.exists(lib)) .libPaths(c(.libPaths(), lib))
+})
 .omb_kv_out <- function(x) {
   vals <- vapply(x, function(v) utils::URLencode(enc2utf8(paste(as.character(v), collapse = "\n")),
                                                   reserved = TRUE), "")
@@ -436,6 +444,7 @@ def run_rscript(r_home: Optional[str], args: Sequence[str], *, timeout: float = 
     cmd += ["-e", code] if code is not None else []
     cmd += list(args)
     child = _subprocess_env(r_home)
+    child["OMB_HOME"] = str(_omopbridge_home())
     for key, value in (env or {}).items():
         if value is None:
             child.pop(key, None)
