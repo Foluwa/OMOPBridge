@@ -36,7 +36,8 @@ install_package("omock")              # skipped if R already has it
 ```
 
 Packages go into OMOPBridge's own library (`~/.omopbridge/library`), never into R's system library, and
-`import_package` finds them. For a study, use a private library instead (see *Reproducibility* below).
+`import_package` finds them. R searches your own library first, then OMOPBridge's, then R's
+site and system libraries, so a copy you installed yourself wins over the managed one. For a study, use a private library instead (see *Reproducibility* below).
 
 ### R packages on Linux
 

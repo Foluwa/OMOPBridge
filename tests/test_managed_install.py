@@ -151,3 +151,23 @@ def test_shiny_apps_see_the_managed_library_unless_isolated(tmp_path, monkeypatc
         out = E.run_rscript(inst.home, [], code=code, env=env)
         found = any(os.path.realpath(p) == os.path.realpath(lib) for p in out.stdout.split())
         assert found is expected, (isolated, out.stdout, out.stderr)
+
+
+def test_unavailable_version_says_so_instead_of_suggesting_update(tmp_path):
+    from omopbridge import install_package
+    from omopbridge.exceptions import PackageInstallError
+    lib = tmp_path / "lib"
+    pkg = lib / "fakepkg"
+    pkg.mkdir(parents=True)
+    (pkg / "DESCRIPTION").write_text("Package: fakepkg\nVersion: 1.0.0\n", encoding="utf-8")
+    with pytest.raises(PackageInstallError) as info:
+        install_package("fakepkg", version=">=99.0", lib=str(lib))
+    text = str(info.value)
+    assert "no such version is available" in text
+    assert "Same version numbers" not in text
+
+
+def test_hint_for_a_version_r_cannot_find():
+    from omopbridge.environment import _hint
+    hint = _hint("version '>= 99.0' is invalid for package 'cli'", "cran", "none")
+    assert "no version matching the request is available" in hint

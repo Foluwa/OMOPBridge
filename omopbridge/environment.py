@@ -1278,6 +1278,12 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
             return InstallResult(package=name, version=current, library=str(target), source=source,
                                  status="already-installed", r_home=home or "",
                                  remote=_remote_fields(existing))
+        if mismatch.startswith("version "):
+            raise PackageInstallError(
+                f"{name} {current} is installed in {target}, but {mismatch} was requested. "
+                "Pass update=True to install the requested version if the repositories have it "
+                "(the installation fails if no such version is available), or use another "
+                "library/Environment.")
         raise PackageInstallError(f"{name} {current} is already installed in {target} but "
                                   f"{mismatch} was requested. Same version numbers do not imply "
                                   "the same code: pass update=True to replace it explicitly, or "
@@ -1354,6 +1360,10 @@ def _hint(message: str, source: str, auth: str) -> str:
         return "\nHint: GitHub API rate limit reached; configure a valid GITHUB_PAT."
     if "compile" in text or "linker" in text or "tapi" in text:
         return "\nHint: compiled code could not be built; run `omopbridge doctor` (build_tools)."
+    if "invalid for package" in text and "version" in text:
+        return (f"\nHint: no version matching the request is available in the {source} "
+                "repositories (repos=...). Check the version exists; archived CRAN versions need "
+                "the 'remotes' or 'pak' R package.")
     if "not available" in text or "invalid" in text and "version" in text:
         return (f"\nHint: check the package name/version exists in the {source} repositories "
                 "(repos=...); archived CRAN versions need the 'remotes' or 'pak' R package.")

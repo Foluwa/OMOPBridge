@@ -478,7 +478,8 @@ Without `lib=` or `environment=`, and with no Environment active:
   meets `version=`, nothing is installed and the result's `status` is `"already-installed"`. Nothing is
   upgraded unless `update=True`.
 - **Imports find it:** when R starts without an Environment, the managed library is added to R's search
-  path after your own libraries, so a copy you installed yourself always wins.
+  path after your own libraries and before R's site and system libraries. A copy you installed
+  yourself therefore wins over the managed one, and the managed one wins over the site and system copies.
 - **Recorded:** the version, source and repository of every installation are written beside it, as for
   Environments.
 
