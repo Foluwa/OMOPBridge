@@ -55,6 +55,9 @@ def captured(monkeypatch, tmp_path):
         Path(args[2]).write_text(E._encode_kv({"status": "error", "message": "stopped by the test"}))
         return subprocess.CompletedProcess(args, 1, "", "")
     monkeypatch.setattr(E, "run_rscript", fake)
+    # These tests check the request that would be sent, whatever R this process has loaded: an earlier
+    # test may have loaded the package in the embedded R, and that guard has its own tests.
+    monkeypatch.setattr(E, "_check_not_loaded", lambda name, target: None)
     monkeypatch.setenv("OMOPBRIDGE_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(E, "_posit_linux_repository", lambda: "https://posit.example/cran/__linux__/noble/latest")
     return seen

@@ -30,6 +30,8 @@ permissions:
 
 env:
   RPY2_CFFI_MODE: ABI
+  # The OMOP stack is installed here: tests needing optional R packages fail, never skip, if one is missing
+  OMOPBRIDGE_REQUIRE_R_PACKAGES: "1"
   DUCKDB_R_HOME: ${{ github.workspace }}/.duckdb-home
   OMOP_DATA_FOLDER: ${{ github.workspace }}/omop-data
   OMOPBRIDGE_OMOP_DATA: ${{ github.workspace }}/omop-data

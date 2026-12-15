@@ -60,8 +60,68 @@ def _start_failure(exc: BaseException) -> str:
         return ("R was not found: R_HOME is not set and `R` is not on PATH. Install R "
                 "(https://cran.r-project.org), or set R_HOME if it is installed somewhere else." + detail)
     where = f"at {home}" if home else f"on PATH ({shutil.which('R')})"
-    return (f"R was found {where} but could not be started. Run `omopbridge doctor`: a common cause is "
-            "an R built for a different processor type than this Python." + detail)
+    return f"R was found {where} but could not be started: {start_problem(str(exc))}" + detail
+
+
+def _rpy2_version() -> str:
+    try:
+        from importlib.metadata import version
+        return version("rpy2")
+    except Exception:
+        return "?"
+
+
+def start_problem(text: str) -> str:
+    """What an error from starting embedded R means, and what to do (also used by ``doctor``).
+
+    Distinguishes R functions missing from libR (an R and rpy2 combination that does not work
+    together), shared libraries that cannot be loaded, an R without its shared library, and a
+    processor-type mismatch. Anything else is reported as it is, without guessing a cause."""
+    import re
+    low = text.lower()
+    m = re.search(r"undefined symbol:?\s*(\S+)|symbol not found:?\s*'?_?(\w+)", text, re.I)
+    if m:
+        symbol = (m.group(1) or m.group(2) or "").strip("'\"")
+        return (f"rpy2 {_rpy2_version()} needs the R function {symbol}, which this R does not provide: "
+                "this R and rpy2 combination does not work together. Use a newer R, or an rpy2 version "
+                "that supports this R (see 'Tested R and rpy2 versions' in the README). OMOPBridge "
+                "never changes either for you.")
+    if any(k in low for k in ("wrong elf class", "incompatible architecture", "wrong architecture",
+                              "mach-o file, but is an incompatible")):
+        return ("R and this Python are built for different processor types (for example arm64 and "
+                "x86_64). Use an R and a Python for the same processor; `omopbridge doctor` shows both.")
+    m = re.search(r"([\w.+-]*lib[\w.+-]*\.(?:so[\w.]*|dylib))", text)
+    if any(k in low for k in ("cannot open shared object", "library not loaded", "image not found",
+                              "cannot load library", "no such file")) and m:
+        lib = m.group(1)
+        if lib.startswith("libR."):
+            return (f"R's shared library ({lib}) was not found. Embedding R needs an R built with its "
+                    "shared library (configure --enable-R-shlib; CRAN, Posit and Linux distribution "
+                    "builds have it). On Linux, if it exists in $(R RHOME)/lib, add that folder to "
+                    "LD_LIBRARY_PATH.")
+        return (f"a shared library it needs could not be loaded ({lib}). Install the system package "
+                "that provides it, or add its folder to LD_LIBRARY_PATH (Linux) or "
+                "DYLD_FALLBACK_LIBRARY_PATH (macOS).")
+    return "the cause is in the underlying error below. Run `omopbridge doctor` for a full check."
+
+
+def _check_r_is_complete() -> None:
+    """Refuse an R whose base package is missing, before it is embedded.
+
+    Embedded R that cannot open its base package ends the whole process (R calls exit, "Fatal error:
+    unable to open the base package"); no exception can be raised once it has started. Checking the
+    file first turns that into an error. Other native failures inside R cannot be caught this way:
+    run such R code in an RSession, whose separate process contains them."""
+    from rpy2.rinterface_lib import openrlib
+    home = os.environ.get("R_HOME") or getattr(openrlib, "R_HOME", None)
+    if not home or not os.path.isdir(home):
+        return                               # reported by rpy2's own failure, with _start_failure
+    base = os.path.join(home, "library", "base", "R", "base")
+    if not os.path.isfile(base):
+        raise BackendUnavailableError(
+            f"R at {home} is incomplete: its base package is missing ({base}), so R would end this "
+            "Python process while starting. Reinstall R, or select another one (R_HOME or "
+            "configure(r_home=...)).")
 
 
 class Rpy2Backend:
@@ -78,6 +138,12 @@ class Rpy2Backend:
 
     # -- lifecycle --------------------------------------------------------------------------
     def already_started(self) -> bool:
+        import sys
+        # R cannot have been started without rpy2's embedded module. Importing it here would load
+        # rpy2's library finder, which reads R_HOME at import time (rpy2 3.6), before an R home
+        # chosen with configure(r_home=...) is in place.
+        if "rpy2.rinterface_lib.embedded" not in sys.modules:
+            return False
         try:
             from rpy2.rinterface_lib import embedded
             return bool(embedded.isinitialized())
@@ -89,6 +155,7 @@ class Rpy2Backend:
             import rpy2.rinterface as ri
             from rpy2.rinterface_lib import embedded
             if not embedded.isinitialized():
+                _check_r_is_complete()
                 # rpy2's documented start-up option; importing rpy2.robjects would otherwise
                 # start R as interactive (rpy2's default). An R started earlier by someone else
                 # keeps its own mode: R cannot switch it while running.
@@ -98,6 +165,8 @@ class Rpy2Backend:
             from rpy2.robjects import conversion, default_converter
             import rpy2.robjects.packages  # noqa: F401  (attribute ro.packages)
             from rpy2.rinterface_lib.embedded import RRuntimeError
+        except BackendUnavailableError:
+            raise
         except Exception as exc:  # rpy2 raises various types when R is absent
             raise BackendUnavailableError(_start_failure(exc)) from exc
         from rpy2.rinterface_lib import openrlib

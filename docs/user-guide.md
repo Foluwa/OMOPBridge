@@ -10,7 +10,7 @@ inside is in [architecture.md](architecture.md).
 
 | | Needed? | Notes |
 |---|---|---|
-| **R** 4 or later | always, **before** installing OMOPBridge | On Linux, `pip` builds rpy2 against R, so installing without R fails (`rpy2 in API mode cannot be built without R`). Install R from [CRAN](https://cran.r-project.org) or your system's packages |
+| **R** 4 or later (4.5 or later with rpy2 3.6.7+) | always, **before** installing OMOPBridge | On Linux, `pip` builds rpy2 against R, so installing without R fails (`rpy2 in API mode cannot be built without R`). Install R from [CRAN](https://cran.r-project.org) or your system's packages |
 | **Python** 3.9 or later | always | same processor type as R (`omopbridge doctor` checks this) |
 | **rpy2** | installed with OMOPBridge | the bridge between Python and R |
 | **pandas, NumPy** | optional: `omopbridge[pandas]` | for `.to_pandas()` and arrays |
@@ -64,7 +64,8 @@ reports that no R installation was found, and the first R call raises `RuntimeUn
   with R 4.6.2 on Ubuntu (x86_64) and macOS (arm64): all 11 scientific benchmarks, PostgreSQL
   17 integration, the example notebooks of the time, and a clean restoration of the validation lockfile on R 4.5.2
   (`docs/validation/ci-validation.md`).
-- Python ≥ 3.9 and rpy2 ≥ 3.5. Validated with Python 3.9.6 and rpy2 3.6.9 locally; in CI
+- Python ≥ 3.9 and rpy2 ≥ 3.5. rpy2 3.6.7 and later need R 4.5 or later; with an older R use
+  `rpy2<3.6` (see *Tested R and rpy2 versions* in the README). Validated with Python 3.9.6 and rpy2 3.6.9 locally; in CI
   with Python 3.12 (rpy2 3.6.9) and the minimum configuration (Python 3.9, rpy2 3.5.17).
 - Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0) for array and data-frame conversion.
   Tested at the minimum (pandas 2.0.3, NumPy 1.21.6), with pandas 2.3.3, and in CI with

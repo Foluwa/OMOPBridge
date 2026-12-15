@@ -235,6 +235,10 @@ class RSession:
         r_home = r_home or (environment.r_home if environment is not None else None)
         if not r_home and rt is not None and (spec is None or spec.satisfied_by(rt.r_version)):
             r_home = rt.r_home
+        if not r_home and spec is None:
+            # the R the environment names, as for the embedded R: the child process does not inherit
+            # R_HOME, and must not fall back to another R on PATH
+            r_home = os.environ.get("R_HOME") or None
         if spec is not None:                         # checked in a subprocess; R is not started here
             r_home = select_r(r_home, spec).home
         elif r_home:

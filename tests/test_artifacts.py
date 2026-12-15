@@ -55,6 +55,8 @@ def test_existing_files_are_never_claimed_or_overwritten_implicitly(tmp_path):
 
 
 def test_r_outputs_are_listed_with_types_sizes_and_widget_assets(tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('ggplot2', 'svglite', 'htmlwidgets', 'plotly')
     from omopbridge import import_package, r
     ggplot2, htmlwidgets, plotly, datasets, base = (import_package(p) for p in
                                                     ("ggplot2", "htmlwidgets", "plotly", "datasets", "base"))
@@ -75,3 +77,41 @@ def test_r_outputs_are_listed_with_types_sizes_and_widget_assets(tmp_path):
     assert all(f["bytes"] > 0 and len(f["sha256"]) == 64 for f in m["files"])
     text = json.dumps(m)
     assert m["root"] == "figures" and str(tmp_path) not in text and "/Users/" not in text
+
+
+# --- change detection (F1): content, not only size and modification time ------------------------
+def _status(out, **kw):
+    return {f["path"]: f["status"] for f in out.manifest(**kw)["files"]}
+
+
+def test_manifest_change_detection_is_deterministic(tmp_path):
+    import os
+    from omopbridge import OutputDirectory
+    root = tmp_path / "out"
+    root.mkdir()
+    for name in ("same.txt", "rewritten.txt", "replaced.txt", "deleted.txt"):
+        (root / name).write_text("aaaa", encoding="utf-8")
+    stamp = os.stat(root / "rewritten.txt")
+    out = OutputDirectory(root)
+
+    # Same size, and the modification time put back exactly: only the content differs.
+    (root / "rewritten.txt").write_text("bbbb", encoding="utf-8")
+    os.utime(root / "rewritten.txt", ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    # Replaced by a new file (new inode) with the same size and time.
+    (root / "replaced.txt").unlink()
+    (root / "replaced.txt").write_text("cccc", encoding="utf-8")
+    os.utime(root / "replaced.txt", ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    (root / "deleted.txt").unlink()
+    (root / "new.txt").write_text("dddd", encoding="utf-8")
+
+    assert _status(out) == {"rewritten.txt": "modified", "replaced.txt": "modified", "new.txt": "new"}
+    every = _status(out, include_existing=True)
+    assert every["same.txt"] == "unchanged" and "deleted.txt" not in every
+    # Rewriting identical bytes with a new time is reported as before (the time changed).
+    (root / "same.txt").write_text("aaaa", encoding="utf-8")
+    os.utime(root / "same.txt", ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10**9))
+    assert _status(out)["same.txt"] == "modified"
+    # The reported hash is the hash of the current content.
+    import hashlib
+    sha = {f["path"]: f["sha256"] for f in out.manifest()["files"]}
+    assert sha["rewritten.txt"] == hashlib.sha256(b"bbbb").hexdigest()

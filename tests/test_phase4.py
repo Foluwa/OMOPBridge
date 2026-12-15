@@ -214,6 +214,8 @@ def test_new_version_runs_with_its_own_signature(cfix_libs):
 
 # -- (3) provenance and exact Git commits ----------------------------------------------------
 def test_git_exact_commit_and_provenance_validation(git_fixture, tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('remotes')
     lib = tmp_path / "lib"
     a = install_package("gfix", source="git", repository=git_fixture["url"], ref=git_fixture["a"],
                         lib=lib)
@@ -275,6 +277,8 @@ def test_local_source_content_is_verified(r_sources, tmp_path):
 def locked(git_fixture, r_sources, tmp_path_factory):
     """A library with a Git package at an exact (non-HEAD) commit, an archived repository
     version and a local archive; and its lockfile, made with a fake token in the environment."""
+    from conftest import require_r_packages
+    require_r_packages('remotes', 'renv')
     root = tmp_path_factory.mktemp("lock")
     lib = root / "lib"
     install_package("gfix", source="git", repository=git_fixture["url"], ref=git_fixture["a"], lib=lib)
@@ -356,6 +360,8 @@ def test_restore_refuses_protected_libraries_and_substitutions(locked, r_sources
 
 
 def test_unknown_provenance_is_flagged_and_refused(r_sources, tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('remotes')
     lib = tmp_path / "lib"
     lib.mkdir()
     subprocess.run(["R", "CMD", "INSTALL", "-l", str(lib), str(r_sources["tar"]["vfix_0.2.0"])],

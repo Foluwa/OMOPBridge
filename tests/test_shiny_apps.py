@@ -54,6 +54,8 @@ def browser(url, action="", wait=2):
 
 
 def test_directory_app_is_ready_reactive_and_cleaned_up(app_dir):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     app = ob.ShinyApp(app_dir)
     with app:
         assert app.is_running() and app.url.startswith("http://127.0.0.1:")
@@ -68,6 +70,8 @@ def test_directory_app_is_ready_reactive_and_cleaned_up(app_dir):
 
 
 def test_expression_returning_an_app_object_and_self_launching_expressions():
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     obj = ob.ShinyApp(expression='shiny::shinyApp(shiny::fluidPage(shiny::h1("from-object")), function(i, o) NULL)')
     # a package-style launcher: calls runApp itself, relying on the options OMOPBridge set
     own = ob.ShinyApp(expression='shiny::runApp(shiny::shinyApp(shiny::fluidPage(shiny::h1("self-launched")), '
@@ -79,6 +83,8 @@ def test_expression_returning_an_app_object_and_self_launching_expressions():
 
 
 def test_startup_errors_and_unexpected_termination_are_reported(app_dir):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     with pytest.raises(ob.ShinyAppError) as e:
         ob.ShinyApp(expression='stop("deliberate failure")', startup_timeout=60).start()
     assert "exited" in str(e.value) and "deliberate failure" in e.value.log_tail
@@ -104,6 +110,8 @@ def test_an_occupied_port_is_an_error_not_a_hang(app_dir):
 
 
 def test_child_processes_of_the_app_are_stopped_with_it(tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     pidfile = tmp_path / "child.pid"
     expr = (f'system("sleep 600 & echo $! > {pidfile}"); '
             'shiny::shinyApp(shiny::fluidPage("with child"), function(i, o) NULL)')
@@ -122,6 +130,8 @@ def test_child_processes_of_the_app_are_stopped_with_it(tmp_path):
 
 
 def test_environment_selection_sets_the_library_paths(tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     expr = ('shiny::shinyApp(shiny::fluidPage(shiny::tags$pre(paste(.libPaths(), collapse = "\\n"))), '
             'function(i, o) NULL)')
     env = ob.Environment(path=tmp_path / "env", isolated=False)        # its library first, then R's
@@ -187,6 +197,8 @@ def test_r_errors_are_actionable_and_processes_cleaned_up(tmp_path):
 
 
 def test_readiness_is_never_fooled_by_another_server_and_timeouts_clean_up():
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     # Answers HTTP like a Shiny page on the app's port, but is not Shiny (no 'Listening on').
     fake = ('httpuv::startServer(.omb_host, .omb_port, list(call = function(req) list(status = 200L, '
             'headers = list("Content-Type" = "text/html"), body = "<script src=shiny.js></script>"))); '
@@ -199,6 +211,8 @@ def test_readiness_is_never_fooled_by_another_server_and_timeouts_clean_up():
 
 
 def test_crashes_report_the_signal_and_logs_are_redacted(app_dir, monkeypatch):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     secret = "ghp_" + "x" * 36
     monkeypatch.setenv("GITHUB_PAT", secret)
     app = ob.ShinyApp(expression='message("token: ", Sys.getenv("GITHUB_PAT")); '
@@ -216,6 +230,8 @@ def test_crashes_report_the_signal_and_logs_are_redacted(app_dir, monkeypatch):
 
 
 def test_concurrent_launches_get_distinct_ports_and_stop_independently(app_dir):
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     from concurrent.futures import ThreadPoolExecutor
     apps = [ob.ShinyApp(app_dir) for _ in range(4)]
     with ThreadPoolExecutor(4) as pool:
@@ -233,6 +249,8 @@ def test_concurrent_launches_get_distinct_ports_and_stop_independently(app_dir):
 
 
 def test_launching_shiny_does_not_start_the_embedded_r():
+    from conftest import require_r_packages
+    require_r_packages('shiny', 'httpuv')
     code = ('import omopbridge as ob, omopbridge.runtime as rt\n'
             'with ob.ShinyApp(expression=\'shiny::shinyApp(shiny::fluidPage("x"), function(i, o) NULL)\'):\n'
             '    pass\n'

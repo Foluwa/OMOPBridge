@@ -49,11 +49,14 @@ PRELUDE = textwrap.dedent('''
     def done(**kw):
         print("RESULT " + json.dumps(kw), flush=True); os._exit(0)
 ''')
+# A shell starts background jobs with Ctrl-C ignored, and children inherit that; start as a
+# terminal or notebook Python does, so these tests do not depend on how the suite was launched.
+SIGINT_AS_IN_A_TERMINAL = "import signal as _s; _s.signal(_s.SIGINT, _s.default_int_handler)\n"
 GOOD = {"default": True, "pending": False, "next": 200000.0}
 
 
 def run(code, timeout=60):
-    p = subprocess.run([sys.executable, "-c", PRELUDE + textwrap.dedent(code)], capture_output=True, text=True,
+    p = subprocess.run([sys.executable, "-c", SIGINT_AS_IN_A_TERMINAL + PRELUDE + textwrap.dedent(code)], capture_output=True, text=True,
                        timeout=timeout, env=dict(os.environ, RPY2_CFFI_MODE="ABI"))
     lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
     assert lines, (p.returncode, p.stdout[-1500:], p.stderr[-1500:])

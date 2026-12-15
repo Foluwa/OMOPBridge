@@ -41,7 +41,12 @@ loaded = list(r.eval("loadedNamespaces()"))
 print(json.dumps({"classes": list(test.classes), "coef": coef, "missing": missing, "loaded": loaded,
                   "modules": sorted(m for m in sys.modules if "omop" in m.lower() and "__editable__" not in m)}))
 '''
-    env = dict(os.environ, R_LIBS_USER=str(empty), R_LIBS=str(empty), R_LIBS_SITE=str(empty))
+    # Hide every other place R could find packages: the user's ~/.Renviron and ~/.Rprofile (which can
+    # set R_LIBS_USER themselves) and OMOPBridge's managed library.
+    blank = tmp_path / "blank"
+    blank.write_text("", encoding="utf-8")
+    env = dict(os.environ, R_LIBS_USER=str(empty), R_LIBS=str(empty), R_LIBS_SITE=str(empty),
+               R_ENVIRON_USER=str(blank), R_PROFILE_USER=str(blank), OMOPBRIDGE_HOME=str(tmp_path / "home"))
     out = subprocess.run([sys.executable, "-c", script, *OMOP_PACKAGES], env=env, check=True,
                          capture_output=True, text=True, cwd=str(tmp_path))
     data = json.loads(out.stdout.strip().splitlines()[-1])
@@ -299,3 +304,17 @@ def test_native_r_equivalence_for_fixture(fx, fixture_lib):
     assert native.split() == ["1.5", "2", "x10", "3"]
     assert fx.bridge_value(fx.make_s4([1.5, 2.0])) == [1.5, 2.0]
     assert fx.with_defaults() == "x10" and fx.s3_value(fx.make_s3(3)) == 3
+
+
+def test_missing_optional_r_packages_skip_or_fail_by_profile(monkeypatch):
+    """Missing optional R packages are a skip with the reason, but a failure where the validation
+    profile requires them (OMOPBRIDGE_REQUIRE_R_PACKAGES=1)."""
+    from conftest import require_r_packages
+    absent = "ombNoSuchPackage123"
+    monkeypatch.delenv("OMOPBRIDGE_REQUIRE_R_PACKAGES", raising=False)
+    with pytest.raises(pytest.skip.Exception, match=absent):
+        require_r_packages("stats", absent)
+    monkeypatch.setenv("OMOPBRIDGE_REQUIRE_R_PACKAGES", "1")
+    with pytest.raises(pytest.fail.Exception, match=absent):
+        require_r_packages("stats", absent)
+    require_r_packages("stats")                       # installed: nothing happens

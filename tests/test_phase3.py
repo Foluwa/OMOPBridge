@@ -154,6 +154,8 @@ def test_existing_packages_are_never_replaced_implicitly(tmp_path, r_sources):
 
 
 def test_local_dependencies(tmp_path, r_sources):
+    from conftest import require_r_packages
+    require_r_packages('remotes')
     with pytest.raises(PackageInstallError, match="missing dependencies: vfix"):  # plain R cannot
         install_package(path=r_sources["src"]["vdep_1.0.0"], lib=tmp_path / "a", backend="utils",
                         isolated=True)
@@ -186,6 +188,8 @@ def test_install_targets_are_managed_or_explicit_and_never_system(tmp_path, r_so
 
 # -- custom repositories and versions -------------------------------------------------------
 def test_custom_repository_versions(tmp_path, r_sources):
+    from conftest import require_r_packages
+    require_r_packages('remotes')
     repo = [r_sources["repo"]]
     latest = install_package("vfix", source="repository", repos=repo, lib=tmp_path / "a")
     assert (latest.version, latest.backend) == ("0.2.0", "utils")
@@ -203,6 +207,8 @@ def test_custom_repository_versions(tmp_path, r_sources):
 
 
 def test_pak_backend(tmp_path, r_sources):
+    from conftest import require_r_packages
+    require_r_packages('pak')
     built, output = check_build_tools()
     if not built:  # pak refuses source builds when R cannot compile+link (environment defect)
         pytest.skip("R build toolchain cannot link a shared library here: " + output[-200:])
@@ -306,13 +312,15 @@ def test_doctor_cli():
     checks = {c["check"]: c for c in report["checks"]}
     assert checks["selected_r"]["status"] == "ok" and _this_r().version in checks["selected_r"]["detail"]
     assert checks["embedded_r"]["status"] == "ok"
-    assert checks["r_package:remotes"]["status"] == "ok"
     assert report["status"] in ("ok", "warn")
     bad = subprocess.run([sys.executable, "-m", "omopbridge", "doctor", "--r-home", "/nonexistent",
                           "--library", r_installation(default_r_home()).system_library],
                          capture_output=True, text=True, cwd=str(ROOT), timeout=300)
     assert bad.returncode == 1
     assert "[FAIL] selected_r" in bad.stdout and "R RHOME" in bad.stdout
+    from conftest import require_r_packages
+    require_r_packages("remotes")
+    assert checks["r_package:remotes"]["status"] == "ok"
 
 
 def test_architecture_mismatch_is_detected_with_controlled_installations():

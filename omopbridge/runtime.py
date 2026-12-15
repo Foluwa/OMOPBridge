@@ -581,6 +581,11 @@ class Runtime:
                 raise RuntimeStateError(f"{self.backend.name} already initialised an embedded R in "
                                         "this process; R cannot be selected any more. Use a new process.")
             os.environ["R_HOME"] = _declared_r_home(r_home)
+        elif os.environ.get("R_HOME") and not external:
+            # An inherited R_HOME spelled differently from the home R declares (a trailing slash, a
+            # symlink) makes R's start-up script print a warning that rpy2 3.5 reads as the R home.
+            # Only the spelling changes: _declared_r_home never selects a different installation.
+            os.environ["R_HOME"] = _declared_r_home(os.environ["R_HOME"])
         ld_before = os.environ.get("LD_LIBRARY_PATH")
         try:
             self.backend.start(interactive=bool(interactive))

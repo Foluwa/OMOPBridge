@@ -24,6 +24,30 @@ pip install "omopbridge[pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"
 omopbridge doctor        # checks that Python can find and start R
 ```
 
+### Tested R and rpy2 versions
+
+rpy2 3.6.7 and later need **R 4.5 or later**: they use R functions (such as `R_getVar`) that older R
+does not have. `pip` does not check this. With an older R, install rpy2 3.5 first, then OMOPBridge:
+
+```bash
+pip install "rpy2<3.6"
+pip install "omopbridge[pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"
+```
+
+| R | rpy2 3.5.17 | rpy2 3.6.9 |
+|---|---|---|
+| 4.6.2 (Ubuntu 24.04, x86_64) | works | works |
+| 4.5.2 (macOS arm64) | works | works |
+| 4.3.3 (Ubuntu 24.04's own R) | works | does not start: `R_getVar` missing |
+
+Tested on 14–15 December 2026. Other combinations have not been tested. If R cannot start, the error
+and `omopbridge doctor` name the cause: an R function missing for this rpy2, a shared library that
+cannot be loaded, an R without its shared library, or an R and Python for different processors.
+
+On macOS, rpy2 may print `Error importing in API mode ... Trying to import in ABI mode.` when its
+ready-built module was compiled for another R version. This message comes from rpy2, which then
+uses its ABI mode; OMOPBridge works the same in both modes.
+
 For a study, pin a commit: `...OMOPBridge.git@<commit>`. Requirements: R 4 or later, Python 3.9 or
 later; `[pandas]` adds pandas and NumPy for data frames.
 

@@ -429,8 +429,10 @@ def _rscript_for(home: Path) -> Optional[Path]:
 
 def run_rscript(r_home: Optional[str], args: Sequence[str], *, timeout: float = 120.0,
                 code: Optional[str] = None,
-                env: Optional[Dict[str, Optional[str]]] = None) -> subprocess.CompletedProcess:
-    """Run Rscript from ``r_home`` (or PATH) without user/site profiles."""
+                env: Optional[Dict[str, Optional[str]]] = None,
+                merge_output: bool = False) -> subprocess.CompletedProcess:
+    """Run Rscript from ``r_home`` (or PATH) without user/site profiles. ``merge_output`` sends
+    stderr into stdout so that an installation log keeps R's lines in the order they were written."""
     if r_home:
         rscript = _rscript_for(Path(r_home))
         if rscript is None:
@@ -450,6 +452,9 @@ def run_rscript(r_home: Optional[str], args: Sequence[str], *, timeout: float = 
             child.pop(key, None)
         else:
             child[key] = value
+    if merge_output:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout, env=child)
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=child)
 
 
@@ -466,6 +471,10 @@ def _query_installation(home: str) -> RInstallation:
     if out.returncode != 0:
         raise RuntimeSelectionError(f"R at {home!r} failed to start: {redact(out.stderr.strip()[-500:])}")
     info = _decode_kv(out.stdout)
+    if os.path.realpath(info["home"]) != os.path.realpath(home):
+        # e.g. a copied or linked folder whose Rscript runs another R: never use that R in its place
+        raise RuntimeSelectionError(f"{home!r} is not a complete R installation: its Rscript runs the R "
+                                    f"at {info['home']!r}. Select that R, or reinstall R at {home!r}.")
     tools = {k[5:]: v for k, v in info.items() if k.startswith("tool_") and v}
     return RInstallation(home=info["home"], version=info["version"], platform=info["platform"],
                          rscript=str(_rscript_for(path)), system_library=info["system_library"],
@@ -493,9 +502,12 @@ def r_installation(r_home: PathLike) -> RInstallation:
 
 
 def default_r_home() -> Optional[str]:
-    """R_HOME if set, else ``R RHOME`` of the R on PATH."""
+    """R_HOME if set, else ``R RHOME`` of the R on PATH.
+
+    An R_HOME that is set is returned even if it is not an R installation, so the caller reports it:
+    another R is never substituted for the one the environment names."""
     home = os.environ.get("R_HOME")
-    if home and Path(home).is_dir():
+    if home:
         return home
     exe = shutil.which("R")
     if not exe:
@@ -817,7 +829,8 @@ local({
       stop("refusing to install into the R system library '", lib,
            "'; use an isolated library (lib=... or an Environment)")
     if (file.access(lib, 2L) != 0L) stop("library '", lib, "' is not writable")
-    tool_libs <- .libPaths()
+    # installer tools (remotes, pak, BiocManager) may also be in the target library itself
+    tool_libs <- unique(c(.libPaths(), lib))
     has <- function(p) nzchar(system.file(package = p, lib.loc = tool_libs))
     repos <- strsplit(req$repos %or% "", "\n", fixed = TRUE)[[1L]]
     repos <- repos[nzchar(repos)]
@@ -837,7 +850,7 @@ local({
     if (anonymous) Sys.unsetenv(c("GITHUB_PAT", "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_PAT", "GITLAB_TOKEN"))
     git_args <- function(host) {
       a <- list(git_ref(), host = host, lib = lib, upgrade = "never", dependencies = deps,
-                quiet = TRUE, repos = repos, type = type, force = TRUE)
+                quiet = FALSE, repos = repos, type = type, force = TRUE)
       if (anonymous) a["auth_token"] <- list(NULL)
       a
     }
@@ -897,23 +910,23 @@ local({
       if (nzchar(req$ref %or% "")) paste0("@", req$ref) else "")
     switch(backend,
       utils = if (identical(source, "local")) {
-        utils::install.packages(req$path, lib = lib, repos = NULL, type = "source", quiet = TRUE)
+        utils::install.packages(req$path, lib = lib, repos = NULL, type = "source", quiet = FALSE)
       } else {
-        utils::install.packages(name, lib = lib, repos = repos, type = type, dependencies = deps, quiet = TRUE)
+        utils::install.packages(name, lib = lib, repos = repos, type = type, dependencies = deps, quiet = FALSE)
       },
       remotes = switch(source,
         cran = , repository = , `r-universe` = remotes::install_version(name,
           version = if (versioned) version else NULL, repos = repos, type = "source", lib = lib,
-          upgrade = "never", dependencies = deps, quiet = TRUE, force = TRUE),
+          upgrade = "never", dependencies = deps, quiet = FALSE, force = TRUE),
         github = do.call(remotes::install_github, git_args(req$host %or% "api.github.com")),
         gitlab = do.call(remotes::install_gitlab, git_args(req$host %or% "gitlab.com")),
         git = remotes::install_git(req$repository, ref = if (nzchar(req$ref %or% "")) req$ref else NULL,
           subdir = if (nzchar(req$subdir %or% "")) req$subdir else NULL, lib = lib, upgrade = "never",
-          dependencies = deps, quiet = TRUE, repos = repos, type = type, force = TRUE),
+          dependencies = deps, quiet = FALSE, repos = repos, type = type, force = TRUE),
         local = remotes::install_local(req$path, lib = lib, upgrade = "never", dependencies = deps,
-          quiet = TRUE, repos = repos, type = type, force = TRUE),
+          quiet = FALSE, repos = repos, type = type, force = TRUE),
         bioconductor = remotes::install_bioc(name, lib = lib, upgrade = "never", dependencies = deps,
-          quiet = TRUE, force = TRUE)),
+          quiet = FALSE, force = TRUE)),
       pak = {
         ref <- switch(source,
           cran = , repository = , `r-universe` = if (versioned)
@@ -924,7 +937,7 @@ local({
         pak::pkg_install(ref, lib = lib, upgrade = FALSE, ask = FALSE, dependencies = deps)
       },
       BiocManager = BiocManager::install(name, lib = lib, update = FALSE, ask = FALSE,
-                                         dependencies = deps, quiet = TRUE),
+                                         dependencies = deps, quiet = FALSE),
       stop("unknown backend '", backend, "'"))
     failed <- grep("non-zero exit status|cannot open URL|is not available", seen, value = TRUE)
     if (length(failed)) stop(paste(unique(failed), collapse = "\n"))
@@ -1302,7 +1315,8 @@ def install_package(name: Optional[str] = None, *, source: Optional[str] = None,
         script.write_text(_INSTALL_R, encoding="utf-8")
         req_file.write_text(_encode_kv(request), encoding="utf-8")
         try:
-            proc = run_rscript(home, [str(script), str(req_file), str(out_file)], timeout=timeout)
+            proc = run_rscript(home, [str(script), str(req_file), str(out_file)], timeout=timeout,
+                               merge_output=True)
         except subprocess.TimeoutExpired:
             raise PackageInstallError(f"installing {name} timed out after {timeout:.0f}s") from None
         log = redact((proc.stdout or "") + (proc.stderr or ""))[-8000:]
@@ -1403,8 +1417,10 @@ local({
   split <- function(x) { v <- strsplit(x %||% "", "\n", fixed = TRUE)[[1L]]; v[nzchar(v)] }
   `%||%` <- function(a, b) if (is.null(a)) b else a
   result <- tryCatch({
-    if (!requireNamespace("renv", quietly = TRUE))
-      stop("lockfiles need the 'renv' R package: install.packages('renv')")
+    # renv may be in the library being locked or restored (env.install("renv")), or on R's paths
+    if (!requireNamespace("renv", lib.loc = unique(c(req$lib, .libPaths())), quietly = TRUE))
+      stop("lockfiles need the 'renv' R package, in this Environment's library or R's own: ",
+           "env.install('renv') or install_package('renv')")
     options(renv.consent = TRUE, renv.verbose = FALSE)
     repos <- split(req$repos)
     if (length(repos)) options(repos = stats::setNames(sub("^[^=]*=", "", repos), sub("=.*$", "", repos)))
@@ -1437,7 +1453,7 @@ def _renv_run(mode: str, r_home: Optional[str], request: Dict[str, Any], tmp: Pa
                RENV_PATHS_LOCAL=str(local_dir or tmp / "renv-local"))
     try:
         proc = run_rscript(r_home, [str(script), str(req_file), str(out_file)],
-                           timeout=timeout, env=env)
+                           timeout=timeout, env=env, merge_output=True)
     except subprocess.TimeoutExpired:
         raise PackageInstallError(f"renv {mode} timed out after {timeout:.0f}s") from None
     log = redact((proc.stdout or "") + (proc.stderr or ""))[-8000:]

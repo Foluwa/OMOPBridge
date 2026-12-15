@@ -257,3 +257,18 @@ def r_missing_packages(packages):
     missing = [line.split()[1] for line in lines if line.startswith("MISSING")]
     _PROBE_CACHE[key] = missing
     return list(missing)
+
+
+def require_r_packages(*packages):
+    """Skip, with the reason, when optional R packages are not installed.
+
+    Where a validation profile needs them (OMOPBRIDGE_REQUIRE_R_PACKAGES=1, as in validation.yml),
+    a missing package fails the test instead: required checks are never reported as skips. A broken
+    R or a package that fails to load is always an error (r_missing_packages)."""
+    missing = r_missing_packages(packages)
+    if not missing:
+        return
+    message = "R packages not installed: " + ", ".join(missing)
+    if os.environ.get("OMOPBRIDGE_REQUIRE_R_PACKAGES") == "1":
+        pytest.fail(message + " (required: OMOPBRIDGE_REQUIRE_R_PACKAGES=1)", pytrace=False)
+    pytest.skip(message)

@@ -108,7 +108,10 @@ class OutputDirectory:
         if root.is_symlink() or not root.is_dir():
             raise NotADirectoryError(f"{root} is not a directory (symlinked directories are refused)")
         self.root = root.resolve()
-        self._before = self._scan()
+        # Size, modification time and content hash of what is already there. The hash is what
+        # detects a file rewritten with the same size within the clock's resolution; it costs
+        # one read of the existing files, once, when the directory is opened.
+        self._before = {rel: (*stamp, _digest(self.root / rel)) for rel, stamp in self._scan().items()}
 
     # -- paths -------------------------------------------------------------------------------
     def path(self, name: PathLike, *, overwrite: bool = False, create_parents: bool = True) -> str:
@@ -188,16 +191,22 @@ class OutputDirectory:
         now = self._scan()
         files: List[Dict[str, Any]] = []
         for rel, stamp in sorted(now.items()):
-            status = "new" if rel not in self._before else (
-                "modified" if self._before[rel] != stamp else "unchanged")
+            p = self.root / rel
+            digest = None
+            if rel not in self._before:
+                status = "new"
+            elif self._before[rel][:2] != stamp:
+                status = "modified"
+            else:                                    # same size and time: compare the content
+                digest = _digest(p)
+                status = "modified" if digest != self._before[rel][2] else "unchanged"
             if status == "unchanged" and not include_existing:
                 continue
-            p = self.root / rel
             with open(p, "rb") as fh:
                 head = fh.read(4096)
             kind, media = _kind(p, head)
             entry: Dict[str, Any] = {"path": rel, "kind": kind, "media_type": media,
-                                     "bytes": stamp[0], "sha256": _digest(p), "status": status}
+                                     "bytes": stamp[0], "sha256": digest or _digest(p), "status": status}
             if kind == "html":
                 entry["assets"] = self._assets(p, now)
             files.append(entry)

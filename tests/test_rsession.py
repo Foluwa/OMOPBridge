@@ -80,9 +80,14 @@ PRELUDE = textwrap.dedent('''
 ''')
 
 
+# A shell starts background jobs with Ctrl-C ignored, and children inherit that; start as a
+# terminal or notebook Python does, so these tests do not depend on how the suite was launched.
+SIGINT_AS_IN_A_TERMINAL = "import signal as _s; _s.signal(_s.SIGINT, _s.default_int_handler)\n"
+
+
 def run_py(code, timeout=300, env=None):
     """Run code in a fresh interpreter; return the 'RESULT {json}' it printed."""
-    p = subprocess.run([sys.executable, "-c", PRELUDE + textwrap.dedent(code)], capture_output=True, text=True,
+    p = subprocess.run([sys.executable, "-c", SIGINT_AS_IN_A_TERMINAL + PRELUDE + textwrap.dedent(code)], capture_output=True, text=True,
                        timeout=timeout, cwd=str(ROOT), env=env or dict(os.environ), stdin=subprocess.DEVNULL)
     lines = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
     assert lines, f"no result (exit {p.returncode}):\n{p.stderr[-3000:]}"
@@ -598,6 +603,9 @@ INTERRUPTS = {
 
 @pytest.mark.parametrize("name", sorted(INTERRUPTS))
 def test_ctrl_c_interrupts_r_and_keeps_the_session_only_when_safe(name):
+    if name == "database_query":
+        from conftest import require_r_packages
+        require_r_packages("DBI", "duckdb")
     code, expected = INTERRUPTS[name]
     res = run_py(f'''
         s = ob.RSession(); s.r.eval("1")
@@ -794,6 +802,8 @@ def test_interpreter_exit_stops_forgotten_sessions(tmp_path, ending):
 
 # -- databases ----------------------------------------------------------------------------------------
 def test_duckdb_ownership_locks_and_laziness(tmp_path):
+    from conftest import require_r_packages
+    require_r_packages('DBI', 'duckdb')
     db = str(tmp_path / "synthetic.duckdb")
     a, b = RSession(), RSession()
     try:
@@ -1013,3 +1023,47 @@ def test_interrupt_kernel_keeps_the_session_and_its_objects():
     finally:
         kc.stop_channels()
         km.shutdown_kernel(now=True)
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    if sys.platform.startswith("linux"):                       # a zombie is not running
+        try:
+            return open(f"/proc/{pid}/stat").read().split()[2] != "Z"
+        except OSError:
+            return False
+    return True
+
+
+def test_kernel_cells_repeat_and_a_restart_or_shutdown_ends_the_session_process():
+    """A researcher's pattern: one session used across many cells next to the embedded R; restarting
+    or shutting down the kernel must not leave the session's R process behind."""
+    km, kc = _kernel()
+    try:
+        status, text, error = _execute(kc, "import omopbridge as ob\ns = ob.RSession()\nprint('PID', s.info()['pid'])")
+        assert status == "ok", (error, text)
+        first = int(text.split("PID")[1].split()[0])
+        for i in range(20):
+            status, text, error = _execute(kc, f"print(s.r.eval('{i} + 1'), ob.r.eval('{i} * 2'))")
+            assert status == "ok" and text.strip().splitlines()[-1].split() == [f"{i + 1}.0", f"{i * 2}.0"], (i, error, text)
+        km.restart_kernel(now=True)
+        kc.wait_for_ready(timeout=120)
+        deadline = time.monotonic() + 30
+        while _pid_alive(first) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert not _pid_alive(first), "the session process outlived the kernel restart"
+        status, text, error = _execute(kc, "import omopbridge as ob\ns = ob.RSession()\nprint('PID', s.info()['pid'])")
+        assert status == "ok", (error, text)
+        second = int(text.split("PID")[1].split()[0])
+    finally:
+        kc.stop_channels()
+        km.shutdown_kernel(now=True)
+    deadline = time.monotonic() + 30
+    while _pid_alive(second) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert not _pid_alive(second), "the session process outlived the kernel shutdown"
