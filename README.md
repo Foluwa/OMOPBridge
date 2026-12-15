@@ -37,7 +37,7 @@ pip install "omopbridge[pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"
 | R | rpy2 3.5.17 | rpy2 3.6.9 |
 |---|---|---|
 | 4.6.2 (Ubuntu 24.04, x86_64) | works | works |
-| 4.5.2 (macOS arm64) | works | works |
+| 4.5.2 (macOS arm64) | works (without its compiled buffer helper; see below) | works |
 | 4.3.3 (Ubuntu 24.04's own R) | works | does not start: `R_getVar` missing |
 
 Tested on 14–15 December 2026. Other combinations have not been tested. If R cannot start, the error
@@ -50,6 +50,27 @@ uses its ABI mode; OMOPBridge works the same in both modes.
 
 For a study, pin a commit: `...OMOPBridge.git@<commit>`. Requirements: R 4 or later, Python 3.9 or
 later; `[pandas]` adds pandas and NumPy for data frames.
+
+### Without NumPy or pandas
+
+NumPy and pandas are optional. Without them, `r.eval`, package functions, `RSession`, and conversion
+of scalars, vectors, missing values (NA, NaN), infinities, signed zero, dates and integer64 all work,
+and R objects can be kept and passed back to R. `convert="numpy"` and `convert="pandas"` need them,
+and say what to install when they are missing. Choose what to install:
+
+```bash
+pip install "omopbridge @ git+https://github.com/Foluwa/OMOPBridge.git"                # core only
+pip install "omopbridge[numpy] @ git+https://github.com/Foluwa/OMOPBridge.git"         # + NumPy
+pip install "omopbridge[pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"        # + pandas and NumPy
+pip install "omopbridge[numpy,pandas] @ git+https://github.com/Foluwa/OMOPBridge.git"  # both extras
+```
+
+Some rpy2 builds (rpy2 3.5.17 on macOS in our tests) lack rpy2's compiled buffer helper and would
+use NumPy to read R's memory. Without NumPy, OMOPBridge then reads the values one by one, with the
+same exact results (checked byte for byte against R) but more slowly: in exploratory timings on
+1 million values, about 2× slower for numbers, about 29× for integer64 and about 8× for long
+character vectors; scalars are unaffected. Install NumPy for full speed with such builds. Tested
+with rpy2 3.5.17 and 3.6.9 on macOS arm64 and Linux x86_64 only.
 
 You do not need every OMOP R package. Base R works straight away; install the R packages you use:
 

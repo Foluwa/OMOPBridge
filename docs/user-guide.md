@@ -13,7 +13,7 @@ inside is in [architecture.md](architecture.md).
 | **R** 4 or later (4.5 or later with rpy2 3.6.7+) | always, **before** installing OMOPBridge | On Linux, `pip` builds rpy2 against R, so installing without R fails (`rpy2 in API mode cannot be built without R`). Install R from [CRAN](https://cran.r-project.org) or your system's packages |
 | **Python** 3.9 or later | always | same processor type as R (`omopbridge doctor` checks this) |
 | **rpy2** | installed with OMOPBridge | the bridge between Python and R |
-| **pandas, NumPy** | optional: `omopbridge[pandas]` | for `.to_pandas()` and arrays |
+| **pandas, NumPy** | optional: `omopbridge[numpy]` (NumPy only) or `omopbridge[pandas]` (both) | for `.to_pandas()` and arrays; core install works without them |
 | **R packages** you analyse with | install those you use | base R works without any. OMOPBridge never installs one unless asked: `install_package("omock")` (see *Installing R packages* below) |
 | **Compilers and system libraries** | only to build R packages from source | e.g. `gcc`, `gfortran`, and libraries such as libcurl, libssl, libxml2. macOS and Windows get ready-built R packages from CRAN; on Linux OMOPBridge uses Posit Package Manager's ready-built packages where they exist |
 
@@ -67,7 +67,10 @@ reports that no R installation was found, and the first R call raises `RuntimeUn
 - Python ≥ 3.9 and rpy2 ≥ 3.5. rpy2 3.6.7 and later need R 4.5 or later; with an older R use
   `rpy2<3.6` (see *Tested R and rpy2 versions* in the README). Validated with Python 3.9.6 and rpy2 3.6.9 locally; in CI
   with Python 3.12 (rpy2 3.6.9) and the minimum configuration (Python 3.9, rpy2 3.5.17).
-- Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0) for array and data-frame conversion.
+- Optional: `numpy` (≥ 1.21) and `pandas` (≥ 2.0), needed only for `convert="numpy"` and
+  `convert="pandas"`. Scalars, vectors, missing values, dates and integer64 convert without them;
+  with an rpy2 build that lacks its compiled buffer helper this uses a slower, exact path (see
+  *Without NumPy or pandas* in the README).
   Tested at the minimum (pandas 2.0.3, NumPy 1.21.6), with pandas 2.3.3, and in CI with
   pandas 3.1.2. pandas 1.x is not supported: dates outside 1677–2262 need pandas 2's
   non-nanosecond resolution. `bit64` (R) for arithmetic on integer64 values.

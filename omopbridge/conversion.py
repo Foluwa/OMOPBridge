@@ -645,7 +645,47 @@ def _raw_bytes(sexp: Any, be: Any) -> bytes:
     backend exposes (the borrowed view never escapes)."""
     if be.length(sexp) == 0:      # no buffer can be exposed for a zero-length vector
         return b""
-    return memoryview(be.buffer(sexp)).tobytes(order="A")
+    try:
+        return memoryview(be.buffer(sexp)).tobytes(order="A")
+    except ModuleNotFoundError as exc:
+        # rpy2 builds without their compiled buffer helper (e.g. 3.5.x from source) fall back
+        # to NumPy for the view; without NumPy, rebuild the same bytes from the values.
+        if exc.name != "numpy":
+            raise
+        return _bytes_from_values(sexp, be)
+
+
+_INT_NA = -2 ** 31                # R's NA_integer_ and NA (logical) in memory: INT_MIN
+
+
+def _require_modules(mode: str) -> None:
+    """A clear error when the numpy/pandas converter is asked for but the module is absent
+    (an installed but broken module still raises its own import error)."""
+    import importlib.util
+    for needed in ("numpy",) if mode == "numpy" else ("numpy", "pandas"):
+        if importlib.util.find_spec(needed) is None:
+            raise ConversionError(
+                f"converter={mode!r} needs {needed}, which is not installed: "
+                + ("pip install numpy" if mode == "numpy" else 'pip install "omopbridge[pandas]"')
+                + "; or use convert='native' or 'preserve'")
+
+
+def _bytes_from_values(sexp: Any, be: Any) -> bytes:
+    """The vector's memory, rebuilt value by value with the standard library: the same bytes
+    as the buffer, in R's (column-major) storage order. A compatibility path, not a fast one."""
+    kind = be.typeof(sexp)
+    if kind == "double":           # floats as stored: NA's payload, NaN, -0 and integer64 bits kept
+        out = array.array("d", be.iter_values(sexp))
+    elif kind in ("integer", "logical"):   # backend maps NA (by identity) to None; others must be ints
+        out = array.array("i", [_INT_NA if v is None else v for v in be.values(sexp, coerce=int)])
+    elif kind == "raw":
+        return bytes(b[0] if isinstance(b, (bytes, bytearray)) else b for b in be.iter_values(sexp))
+    else:
+        raise ConversionError(f"cannot read an R {kind} vector's memory without NumPy; "
+                              "install numpy (pip install numpy)")
+    if out.itemsize != {"d": 8, "i": 4}[out.typecode]:
+        raise ConversionError("this platform's C int/double sizes differ from R's; install numpy")
+    return out.tobytes()
 
 
 def _copy_array(sexp: Any, be: Any, dtype: Any) -> Any:
@@ -1004,5 +1044,6 @@ def _to_python(obj: RObject, converter: Optional[str] = None, nullable: bool = F
         if "tbl_lazy" in (info.get("classes") or ()):
             raise ConversionError("lazy database tables are not collected implicitly; collect "
                                   "explicitly in R (e.g. dplyr::collect) and convert the result")
+        _require_modules(mode)
         return _numpy(sexp, info, rt) if mode == "numpy" else _pandas(sexp, info, rt, nullable)
     raise ValueError("converter must be None, 'native', 'numpy' or 'pandas'")
